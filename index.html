@@ -4,125 +4,147 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Zelo — Food & Essentials</title>
-  <script src="https://tailwindcss.com"></script>
-  <script defer src="https://jsdelivr.net"></script>
-  <script src="https://jsdelivr.net"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: #f8fafc; color: #0f172a; padding-bottom: 90px; }
+    .header { background: #059669; color: #fff; padding: 16px; position: sticky; top: 0; z-index: 10; box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
+    .container { max-width: 480px; margin: 0 auto; }
+    .flex-between { display: flex; justify-content: space-between; align-items: center; }
+    .badge { background: #fff; color: #047857; font-weight: 900; font-size: 11px; padding: 2px 7px; border-radius: 4px; letter-spacing: 0.5px; }
+    .status { background: #065f46; font-size: 12px; padding: 4px 10px; border-radius: 99px; font-weight: 600; }
+    .sub { font-size: 12px; color: #d1fae5; margin-top: 4px; }
+    .cats { display: flex; gap: 8px; padding: 12px 16px; overflow-x: auto; }
+    .cat-btn { border: 1px solid #e2e8f0; background: #fff; color: #334155; padding: 6px 14px; border-radius: 99px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .cat-btn.active { background: #059669; color: #fff; border-color: #059669; }
+    .menu { padding: 0 16px; display: flex; flex-direction: column; gap: 10px; }
+    .card { background: #fff; padding: 14px; border-radius: 12px; border: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .card h3 { font-size: 15px; font-weight: 700; }
+    .card p { font-size: 12px; color: #64748b; margin-top: 2px; }
+    .price { font-size: 14px; font-weight: 800; color: #047857; margin-top: 6px; }
+    .add-btn { background: #059669; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer; }
+    .add-btn:active { background: #047857; }
+    .cart-bar { position: fixed; bottom: 16px; left: 16px; right: 16px; max-width: 448px; margin: 0 auto; display: none; }
+    .cart-btn { width: 100%; background: #059669; color: #fff; border: none; padding: 14px 18px; border-radius: 12px; font-weight: 700; font-size: 15px; display: flex; justify-content: space-between; box-shadow: 0 4px 12px rgba(5,150,105,0.35); cursor: pointer; }
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: none; align-items: flex-end; justify-content: center; z-index: 20; }
+    .modal { background: #fff; width: 100%; max-width: 480px; border-radius: 20px 20px 0 0; padding: 20px; }
+    .modal-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 12px; }
+    .cart-list { max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+    .input { width: 100%; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
+    .pay-btn { width: 100%; background: #059669; color: #fff; border: none; padding: 13px; border-radius: 10px; font-weight: 700; font-size: 15px; cursor: pointer; }
+  </style>
 </head>
-<body class="bg-gray-50 text-gray-900 pb-24" x-data="storefront()">
+<body>
 
-  <!-- Zelo + Vendor Header -->
-  <header class="bg-emerald-600 text-white p-4 sticky top-0 z-10 shadow">
-    <div class="max-w-md mx-auto flex justify-between items-center">
+  <header class="header">
+    <div class="container flex-between">
       <div>
-        <div class="flex items-center gap-2">
-          <span class="bg-white text-emerald-700 font-black text-xs px-2 py-0.5 rounded tracking-wide">ZELO</span>
-          <h1 class="text-lg font-bold" x-text="vendor.name"></h1>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="badge">ZELO</span>
+          <h1 style="font-size:18px;" id="vendorName">Mama Put Express</h1>
         </div>
-        <p class="text-xs text-emerald-100 mt-0.5">Delivery: ₦<span x-text="vendor.deliveryFee"></span> • 20-30 mins</p>
+        <div class="sub">Delivery: ₦<span id="deliveryFee">500</span> • 20-30 mins</div>
       </div>
-      <span class="bg-emerald-800 text-xs px-2.5 py-1 rounded-full font-medium">Open</span>
+      <span class="status">Open</span>
     </div>
   </header>
 
-  <!-- Category Pills -->
-  <div class="max-w-md mx-auto px-4 py-3 flex gap-2 overflow-x-auto">
-    <template x-for="cat in categories" :key="cat">
-      <button @click="selectedCategory = cat"
-        :class="selectedCategory === cat ? 'bg-emerald-600 text-white' : 'bg-white text-gray-700 border'"
-        class="px-3 py-1 rounded-full text-sm font-medium whitespace-nowrap" x-text="cat"></button>
-    </template>
-  </div>
+  <div class="container cats" id="categoryBar"></div>
+  <main class="container menu" id="menuList"></main>
 
-  <!-- Menu Items -->
-  <main class="max-w-md mx-auto px-4 space-y-3">
-    <template x-for="item in filteredMenu" :key="item.id">
-      <div class="bg-white p-3 rounded-xl shadow-sm border flex justify-between items-center">
-        <div>
-          <h3 class="font-semibold text-sm" x-text="item.name"></h3>
-          <p class="text-xs text-gray-500" x-text="item.desc"></p>
-          <p class="text-emerald-700 font-bold text-sm mt-1">₦<span x-text="item.price.toLocaleString()"></span></p>
-        </div>
-        <button @click="addToCart(item)"
-          class="bg-emerald-600 active:bg-emerald-700 text-white px-3 py-1.5 rounded-lg text-sm font-semibold">
-          + Add
-        </button>
-      </div>
-    </template>
-  </main>
-
-  <!-- Floating Checkout Bar -->
-  <div x-show="cart.length > 0" class="fixed bottom-4 inset-x-4 max-w-md mx-auto">
-    <button @click="checkoutModal = true"
-      class="w-full bg-emerald-600 text-white py-3.5 px-5 rounded-xl shadow-lg flex justify-between items-center font-bold">
-      <span x-text="cartCount + ' item(s)'"></span>
-      <span>View Cart • ₦<span x-text="cartTotal.toLocaleString()"></span></span>
+  <div class="cart-bar" id="cartBar">
+    <button class="cart-btn" onclick="openCart()">
+      <span id="cartCount">0 item(s)</span>
+      <span>View Cart • ₦<span id="cartTotal">0</span></span>
     </button>
   </div>
 
-  <!-- Checkout Modal -->
-  <div x-show="checkoutModal" class="fixed inset-0 bg-black/50 flex items-end justify-center z-20" style="display: none;">
-    <div class="bg-white w-full max-w-md rounded-t-2xl p-5 space-y-4">
-      <div class="flex justify-between items-center border-b pb-2">
-        <h2 class="font-bold text-lg">Your Zelo Order</h2>
-        <button @click="checkoutModal = false" class="text-gray-500 text-sm">Close</button>
+  <div class="modal-bg" id="checkoutModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h2 style="font-size:17px;">Your Zelo Order</h2>
+        <button onclick="closeCart()" style="background:none;border:none;color:#64748b;font-size:14px;">Close</button>
       </div>
-
-      <div class="space-y-2 max-h-48 overflow-y-auto">
-        <template x-for="(item, index) in cart" :key="index">
-          <div class="flex justify-between text-sm">
-            <span x-text="item.qty + 'x ' + item.name"></span>
-            <span>₦<span x-text="(item.price * item.qty).toLocaleString()"></span></span>
-          </div>
-        </template>
-      </div>
-
-      <input type="text" x-model="address" placeholder="Enter delivery hostel / street address..."
-        class="w-full border rounded-lg p-2.5 text-sm">
-
-      <button @click="placeOrder()"
-        class="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold text-sm">
-        Pay ₦<span x-text="(cartTotal + vendor.deliveryFee).toLocaleString()"></span> (Includes Delivery)
+      <div class="cart-list" id="cartItems"></div>
+      <input type="text" id="addressInput" class="input" placeholder="Enter delivery hostel / street address...">
+      <button class="pay-btn" onclick="placeOrder()">
+        Pay ₦<span id="grandTotal">0</span> (Includes Delivery)
       </button>
     </div>
   </div>
 
   <script>
-    function storefront() {
-      return {
-        vendor: { name: "Mama Put Express", deliveryFee: 500 },
-        selectedCategory: "All",
-        categories: ["All", "Rice", "Swallow", "Drinks"],
-        menu: [
-          { id: 1, name: "Jollof Rice & Chicken", desc: "Smoky party jollof + fried chicken", price: 2500, category: "Rice" },
-          { id: 2, name: "Fried Rice & Beef", desc: "Rich fried rice with peppered beef", price: 2200, category: "Rice" },
-          { id: 3, name: "Pounded Yam & Egusi", desc: "Freshly pounded with assorted meat", price: 3000, category: "Swallow" },
-          { id: 4, name: "Chilled Zobo (50cl)", desc: "Natural hibiscus drink with ginger", price: 500, category: "Drinks" }
-        ],
-        cart: [],
-        checkoutModal: false,
-        address: "",
+    const vendor = { name: "Mama Put Express", deliveryFee: 500 };
+    const categories = ["All", "Rice", "Swallow", "Drinks"];
+    const menu = [
+      { id: 1, name: "Jollof Rice & Chicken", desc: "Smoky party jollof + fried chicken", price: 2500, category: "Rice" },
+      { id: 2, name: "Fried Rice & Beef", desc: "Rich fried rice with peppered beef", price: 2200, category: "Rice" },
+      { id: 3, name: "Pounded Yam & Egusi", desc: "Freshly pounded with assorted meat", price: 3000, category: "Swallow" },
+      { id: 4, name: "Chilled Zobo (50cl)", desc: "Natural hibiscus drink with ginger", price: 500, category: "Drinks" }
+    ];
+    let selectedCat = "All";
+    let cart = [];
 
-        get filteredMenu() {
-          if (this.selectedCategory === "All") return this.menu;
-          return this.menu.filter(i => i.category === this.selectedCategory);
-        },
-        get cartCount() {
-          return this.cart.reduce((sum, i) => sum + i.qty, 0);
-        },
-        get cartTotal() {
-          return this.cart.reduce((sum, i) => sum + (i.price * i.qty), 0);
-        },
-        addToCart(item) {
-          let found = this.cart.find(i => i.id === item.id);
-          if (found) found.qty++;
-          else this.cart.push({ ...item, qty: 1 });
-        },
-        placeOrder() {
-          if (!this.address.trim()) return alert("Please enter your delivery address.");
-          alert("Ready to trigger Paystack payment for ₦" + (this.cartTotal + this.vendor.deliveryFee));
-        }
-      }
+    function renderCategories() {
+      document.getElementById("categoryBar").innerHTML = categories.map(cat =>
+        `<button class="cat-btn ${selectedCat === cat ? 'active' : ''}" onclick="setCategory('${cat}')">${cat}</button>`
+      ).join("");
     }
+
+    function setCategory(cat) {
+      selectedCat = cat;
+      renderCategories();
+      renderMenu();
+    }
+
+    function renderMenu() {
+      const items = selectedCat === "All" ? menu : menu.filter(i => i.category === selectedCat);
+      document.getElementById("menuList").innerHTML = items.map(item => `
+        <div class="card">
+          <div>
+            <h3>${item.name}</h3>
+            <p>${item.desc}</p>
+            <div class="price">₦${item.price.toLocaleString()}</div>
+          </div>
+          <button class="add-btn" onclick="addToCart(${item.id})">+ Add</button>
+        </div>
+      `).join("");
+    }
+
+    function addToCart(id) {
+      const item = menu.find(i => i.id === id);
+      const found = cart.find(i => i.id === id);
+      if (found) found.qty++;
+      else cart.push({ ...item, qty: 1 });
+      updateCartUI();
+    }
+
+    function updateCartUI() {
+      const count = cart.reduce((s, i) => s + i.qty, 0);
+      const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
+      document.getElementById("cartBar").style.display = count > 0 ? "block" : "none";
+      document.getElementById("cartCount").textContent = count + " item(s)";
+      document.getElementById("cartTotal").textContent = total.toLocaleString();
+      document.getElementById("grandTotal").textContent = (total + vendor.deliveryFee).toLocaleString();
+      document.getElementById("cartItems").innerHTML = cart.map(i => `
+        <div class="flex-between" style="font-size:14px;">
+          <span>${i.qty}x ${i.name}</span>
+          <span>₦${(i.price * i.qty).toLocaleString()}</span>
+        </div>
+      `).join("");
+    }
+
+    function openCart() { document.getElementById("checkoutModal").style.display = "flex"; }
+    function closeCart() { document.getElementById("checkoutModal").style.display = "none"; }
+
+    function placeOrder() {
+      const addr = document.getElementById("addressInput").value.trim();
+      if (!addr) return alert("Please enter your delivery address.");
+      const total = cart.reduce((s, i) => s + i.price * i.qty, 0) + vendor.deliveryFee;
+      alert("Ready to trigger Paystack payment for ₦" + total.toLocaleString());
+    }
+
+    renderCategories();
+    renderMenu();
   </script>
 </body>
 </html>
