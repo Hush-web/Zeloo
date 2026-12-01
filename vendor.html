@@ -456,9 +456,10 @@
       pane.innerHTML = myOrders.map(o => `
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <strong>${o.order_code} • ₦${Number(o.total_amount).toLocaleString()}</strong>
+            <strong>${o.order_code} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} + Rider ₦${Number(o.delivery_fee ?? 0).toLocaleString()} ${o.delivery_fee_paid_on_delivery !== false ? "(POD)" : ""}</strong>
             <span class="badge">${o.dispatch_status.replaceAll("_", " ")}</span>
           </div>
+          ${o.delivery_code ? `<div style="font-size:12px;margin-bottom:6px;">🔑 Delivery Code: <strong>${o.delivery_code}</strong> ${o.delivery_code_verified ? "✅ Verified" : "⏳ Pending"}</div>` : ""}
           <div style="font-size:13px;margin-bottom:8px;">
             ${(o.items || []).map(i => `${i.qty}× ${i.name}`).join(", ")}
           </div>
@@ -496,7 +497,28 @@
     }
 
     async function updateStatus(orderId, status) {
-      await db.from("orders").update({ dispatch_status: status }).eq("id", orderId);
+      const order = myOrders.find(x => String(x.id) === String(orderId));
+      const payload = { dispatch_status: status };
+      if (status === "delivered") {
+        if (order && order.delivery_code && !order.delivery_code_verified) {
+          const entered = prompt(`Enter buyer's 4-digit delivery code for ${order.order_code} to confirm delivery:`);
+          if (entered === null) {
+            await loadMyOrders();
+            return;
+          }
+          if (entered.trim() !== String(order.delivery_code).trim()) {
+            alert("4-digit delivery code does not match. Delivery not marked complete.");
+            await loadMyOrders();
+            return;
+          }
+        }
+        payload.delivery_code_verified = true;
+        payload.delivered_at = new Date().toISOString();
+      }
+      const { error } = await db.from("orders").update(payload).eq("id", orderId);
+      if (error) {
+        alert("Could not update order status: " + error.message);
+      }
       await loadMyOrders();
     }
 
