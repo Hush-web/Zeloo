@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zelo Admin — Ado-Ekiti Operations</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <style>
+    :root {
+      --bg: #0b0d10;
+      --panel: #14181f;
+      --panel-2: #1b212b;
+      --text: #f3f5f8;
+      --muted: #9aa4b2;
+      --accent: #f59e0b;
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --border: #262e3b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    .top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { font-size: 1.25rem; font-weight: 700; }
+    .brand span { color: var(--accent); }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .stat-label { color: var(--muted); font-size: 0.8rem; }
+    .stat-val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
+    input, select, button {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 9px 12px;
+    }
+    input, select {
+      background: var(--panel-2);
+      color: var(--text);
+      width: 100%;
+    }
+    button {
+      background: var(--accent);
+      color: #111;
+      font-weight: 600;
+      border: none;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.small { padding: 6px 10px; font-size: 0.82rem; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .order-item {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .muted { color: var(--muted); font-size: 0.9rem; }
+    .badge {
+      display: inline-block;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      background: #273041;
+      color: var(--text);
+    }
+    .badge.ok { background: rgba(16,185,129,0.16); color: #6ee7b7; }
+    .badge.warn { background: rgba(245,158,11,0.16); color: #fcd34d; }
+    .hidden { display: none; }
+    .auth-box { max-width: 400px; margin: 40px auto; }
+    .stack { display: flex; flex-direction: column; gap: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div class="brand">Zelo<span>.</span> Admin</div>
+      <div id="sessionBar" class="hidden">
+        <span id="adminEmail" class="muted" style="margin-right: 10px;"></span>
+        <button id="logoutBtn" class="secondary small">Sign out</button>
+      </div>
+    </div>
+
+    <!-- Login View -->
+    <div id="loginView" class="card auth-box">
+      <h2 style="margin-top: 0;">Admin Sign In</h2>
+      <p class="muted">Sign in with your authorized Zelo admin account.</p>
+      <form id="loginForm" class="stack">
+        <input id="emailInput" type="email" placeholder="Admin email" required />
+        <input id="passwordInput" type="password" placeholder="Password" required />
+        <button type="submit">Sign In</button>
+      </form>
+      <p id="loginMsg" class="muted" style="margin-top: 10px;"></p>
+    </div>
+
+    <!-- Dashboard View -->
+    <div id="dashView" class="hidden">
+      <div class="grid">
+        <div class="card" style="margin-bottom:0;">
+          <div class="stat-label">Total Orders</div>
+          <div id="statOrders" class="stat-val">0</div>
+        </div>
+        <div class="card" style="margin-bottom:0;">
+          <div class="stat-label">Awaiting Delivery Code</div>
+          <div id="statPendingCode" class="stat-val">0</div>
+        </div>
+        <div class="card" style="margin-bottom:0;">
+          <div class="stat-label">Active Stores</div>
+          <div id="statStores" class="stat-val">0</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3 style="margin:0;">Orders & Dispatch</h3>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <select id="statusFilter" style="width:auto;">
+              <option value="all">All statuses</option>
+              <option value="pending">Pending</option>
+              <option value="confirmed">Confirmed</option>
+              <option value="out_for_delivery">Out for delivery</option>
+              <option value="delivered">Delivered</option>
+            </select>
+            <button id="refreshBtn" class="secondary small">Refresh</button>
+          </div>
+        </div>
+        <div id="ordersList" class="muted">Loading orders...</div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Storefronts</h3>
+        <div id="storesList" class="muted">Loading stores...</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const cfg = window.ZELO_CONFIG || {};
+    const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+
+    const loginView = document.getElementById("loginView");
+    const dashView = document.getElementById("dashView");
+    const sessionBar = document.getElementById("sessionBar");
+    const adminEmail = document.getElementById("adminEmail");
+    const loginMsg = document.getElementById("loginMsg");
+    const ordersList = document.getElementById("ordersList");
+    const storesList = document.getElementById("storesList");
+    const statusFilter = document.getElementById("statusFilter");
+
+    let allOrders = [];
+    let allStores = [];
+
+    function waLink(phone, text) {
+      const clean = (phone || "").replace(/\D/g, "");
+      const encoded = encodeURIComponent(text);
+      return clean ? `https://wa.me/${clean}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+    }
+
+    async function checkAdmin(user) {
+      if (!user) {
+        loginView.classList.remove("hidden");
+        dashView.classList.add("hidden");
+        sessionBar.classList.add("hidden");
+        return;
+      }
+
+      const { data, error } = await sb
+        .from("admin_users")
+        .select("user_id")
+        .eq("user_id", user.id)
+        .maybeSingle();
+
+      if (error || !data) {
+        await sb.auth.signOut();
+        loginMsg.textContent = "This account is not listed in admin_users.";
+        loginView.classList.remove("hidden");
+        dashView.classList.add("hidden");
+        sessionBar.classList.add("hidden");
+        return;
+      }
+
+      adminEmail.textContent = user.email;
+      sessionBar.classList.remove("hidden");
+      loginView.classList.add("hidden");
+      dashView.classList.remove("hidden");
+      await loadAll();
+    }
+
+    async function loadAll() {
+      const [ordersRes, storesRes] = await Promise.all([
+        sb.from("orders").select("*").order("created_at", { ascending: false }),
+        sb.from("stores").select("*")
+      ]);
+
+      allOrders = ordersRes.data || [];
+      allStores = storesRes.data || [];
+
+      document.getElementById("statOrders").textContent = allOrders.length;
+      document.getElementById("statPendingCode").textContent = allOrders.filter(o => !o.delivery_code_verified).length;
+      document.getElementById("statStores").textContent = allStores.length;
+
+      renderOrders();
+      renderStores();
+    }
+
+    function renderOrders() {
+      const filterVal = statusFilter.value;
+      const rows = filterVal === "all" ? allOrders : allOrders.filter(o => (o.status || "pending") === filterVal);
+
+      if (!rows.length) {
+        ordersList.innerHTML = `<p class="muted">No orders match this filter.</p>`;
+        return;
+      }
+
+      ordersList.innerHTML = rows.map(o => {
+        const store = allStores.find(s => s.id === o.store_id) || {};
+        const orderRef = String(o.id || "").slice(0, 8);
+        const codeBadge = o.delivery_code_verified
+          ? `<span class="badge ok">Code Verified (${o.delivery_code || "----"})</span>`
+          : `<span class="badge warn">Code: ${o.delivery_code || "----"} (Unverified)</span>`;
+
+        const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${o.items_summary || "Items"}. Buyer area: ${o.delivery_area || "Ado-Ekiti"}. Please confirm prep.`;
+        const riderText = `Zelo Pickup #${orderRef} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || "Ado-Ekiti"}. Dispatch fee (Pay on Delivery): ₦${o.delivery_fee || 0}.`;
+
+        return `
+          <div class="order-item">
+            <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px;">
+              <strong>Order #${orderRef} · ${store.name || "Store"}</strong>
+              <div>
+                <span class="badge">${o.status || "pending"}</span>
+                ${codeBadge}
+              </div>
+            </div>
+            <p class="muted" style="margin:8px 0 4px;">
+              Items paid online: <strong>₦${o.total_amount || o.items_total || 0}</strong> ·
+              Delivery fee: <strong>₦${o.delivery_fee || 0}</strong> (Pay on Delivery)
+            </p>
+            <p class="muted" style="margin:0;">
+              Area: ${o.delivery_area || "—"} · Buyer phone: ${o.buyer_phone || "Redacted / Not provided"}
+            </p>
+            <div class="row-actions">
+              <a href="${waLink(store.phone || store.whatsapp_phone, vendorText)}" target="_blank" rel="noopener">
+                <button type="button" class="secondary small">WhatsApp Vendor</button>
+              </a>
+              <a href="${waLink("", riderText)}" target="_blank" rel="noopener">
+                <button type="button" class="secondary small">WhatsApp Rider Dispatch</button>
+              </a>
+              ${!o.delivery_code_verified ? `
+                <button type="button" class="small" onclick="verifyAndDeliver('${o.id}', '${o.delivery_code || ""}')">
+                  Verify Code & Mark Delivered
+                </button>
+              ` : ""}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    window.verifyAndDeliver = async function(orderId, expectedCode) {
+      const entered = prompt("Enter buyer's 4-digit delivery code to confirm handoff:");
+      if (!entered) return;
+      if (expectedCode && entered.trim() !== String(expectedCode).trim()) {
+        alert("Delivery code does not match.");
+        return;
+      }
+
+      const { error } = await sb
+        .from("orders")
+        .update({
+          status: "delivered",
+          delivery_code_verified: true,
+          delivered_at: new Date().toISOString()
+        })
+        .eq("id", orderId);
+
+      if (error) {
+        alert("Could not update order: " + error.message);
+        return;
+      }
+      await loadAll();
+    };
+
+    function renderStores() {
+      if (!allStores.length) {
+        storesList.innerHTML = `<p class="muted">No stores found.</p>`;
+        return;
+      }
+      storesList.innerHTML = allStores.map(s => `
+        <div class="order-item" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+          <div>
+            <strong>${s.name}</strong>
+            <div class="muted">${s.address || "Ado-Ekiti"} · Status: ${s.is_active === false ? "Paused" : "Active"}</div>
+          </div>
+          <button type="button" class="secondary small" onclick="toggleStore('${s.id}', ${s.is_active === false})">
+            ${s.is_active === false ? "Activate" : "Pause"}
+          </button>
+        </div>
+      `).join("");
+    }
+
+    window.toggleStore = async function(storeId, nextActive) {
+      const { error } = await sb.from("stores").update({ is_active: nextActive }).eq("id", storeId);
+      if (error) {
+        alert("Store update failed: " + error.message);
+        return;
+      }
+      await loadAll();
+    };
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      loginMsg.textContent = "Signing in...";
+      const email = document.getElementById("emailInput").value.trim();
+      const password = document.getElementById("passwordInput").value;
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) {
+        loginMsg.textContent = error.message;
+        return;
+      }
+      await checkAdmin(data.user);
+    });
+
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      await sb.auth.signOut();
+      await checkAdmin(null);
+    });
+
+    document.getElementById("refreshBtn").addEventListener("click", loadAll);
+    statusFilter.addEventListener("change", renderOrders);
+
+    sb.auth.getSession().then(({ data }) => checkAdmin(data.session?.user || null));
+  </script>
+</body>
+</html>
