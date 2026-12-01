@@ -252,7 +252,7 @@
           : `<span class="badge warn">Code: ${o.delivery_code || "----"} (Unverified)</span>`;
 
         const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${o.items_summary || "Items"}. Buyer area: ${o.delivery_area || "Ado-Ekiti"}. Please confirm prep.`;
-        const riderText = `Zelo Pickup #${orderRef} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || "Ado-Ekiti"}. Dispatch fee (Pay on Delivery): ₦${o.delivery_fee || 0}.`;
+        const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || o.delivery_zone || "Ado-Ekiti"}. Dispatch fee (Pay on Delivery): ₦${o.delivery_fee || 0}.`;
 
         return `
           <div class="order-item">
@@ -264,11 +264,13 @@
               </div>
             </div>
             <p class="muted" style="margin:8px 0 4px;">
-              Items paid online: <strong>₦${o.total_amount || o.items_total || 0}</strong> ·
-              Delivery fee: <strong>₦${o.delivery_fee || 0}</strong> (Pay on Delivery)
+              Items paid online: <strong>₦${Number(o.subtotal ?? o.items_total ?? o.total_amount ?? 0).toLocaleString()}</strong> ·
+              Courier: <strong>${o.courier_name || "3rd-Party Rider"}</strong> ·
+              Rider POD fee: <strong>₦${Number(o.delivery_fee ?? 0).toLocaleString()}</strong>
             </p>
             <p class="muted" style="margin:0;">
-              Area: ${o.delivery_area || "—"} · Buyer phone: ${o.buyer_phone || "Redacted / Not provided"}
+              Zone/Area: ${o.delivery_zone || o.delivery_area || "—"} ·
+              Buyer phone: ${o.pii_redacted ? "🔒 Redacted (24h)" : (o.buyer_phone || "Not provided")}
             </p>
             <div class="row-actions">
               <a href="${waLink(store.phone || store.whatsapp_phone, vendorText)}" target="_blank" rel="noopener">
