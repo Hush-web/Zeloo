@@ -318,6 +318,8 @@
     }
 
     function switchView(viewId) {
+      const sheet = document.getElementById("sheetBg");
+      if (sheet) sheet.style.display = "none";
       document.querySelectorAll(".view-pane").forEach(el => el.style.display = "none");
       document.getElementById(viewId).style.display = "block";
       window.scrollTo(0, 0);
