@@ -5,146 +5,330 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Zelo — Food & Essentials</title>
   <style>
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: #f8fafc; color: #0f172a; padding-bottom: 90px; }
-    .header { background: #059669; color: #fff; padding: 16px; position: sticky; top: 0; z-index: 10; box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
+    :root {
+      --bg: #FBF9F5;
+      --surface: #FFFFFF;
+      --navy: #0F172A;
+      --emerald: #00A082;
+      --amber: #FFC244;
+      --muted: #64748B;
+      --border: #EAE6DF;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+    body { background: var(--bg); color: var(--navy); padding-bottom: 96px; }
     .container { max-width: 480px; margin: 0 auto; }
-    .flex-between { display: flex; justify-content: space-between; align-items: center; }
-    .badge { background: #fff; color: #047857; font-weight: 900; font-size: 11px; padding: 2px 7px; border-radius: 4px; letter-spacing: 0.5px; }
-    .status { background: #065f46; font-size: 12px; padding: 4px 10px; border-radius: 99px; font-weight: 600; }
-    .sub { font-size: 12px; color: #d1fae5; margin-top: 4px; }
-    .cats { display: flex; gap: 8px; padding: 12px 16px; overflow-x: auto; }
-    .cat-btn { border: 1px solid #e2e8f0; background: #fff; color: #334155; padding: 6px 14px; border-radius: 99px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
-    .cat-btn.active { background: #059669; color: #fff; border-color: #059669; }
-    .menu { padding: 0 16px; display: flex; flex-direction: column; gap: 10px; }
-    .card { background: #fff; padding: 14px; border-radius: 12px; border: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-    .card h3 { font-size: 15px; font-weight: 700; }
-    .card p { font-size: 12px; color: #64748b; margin-top: 2px; }
-    .price { font-size: 14px; font-weight: 800; color: #047857; margin-top: 6px; }
-    .add-btn { background: #059669; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer; }
-    .add-btn:active { background: #047857; }
-    .cart-bar { position: fixed; bottom: 16px; left: 16px; right: 16px; max-width: 448px; margin: 0 auto; display: none; }
-    .cart-btn { width: 100%; background: #059669; color: #fff; border: none; padding: 14px 18px; border-radius: 12px; font-weight: 700; font-size: 15px; display: flex; justify-content: space-between; box-shadow: 0 4px 12px rgba(5,150,105,0.35); cursor: pointer; }
-    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: none; align-items: flex-end; justify-content: center; z-index: 20; }
-    .modal { background: #fff; width: 100%; max-width: 480px; border-radius: 20px 20px 0 0; padding: 20px; }
-    .modal-head { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 10px; margin-bottom: 12px; }
-    .cart-list { max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
-    .input { width: 100%; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
-    .pay-btn { width: 100%; background: #059669; color: #fff; border: none; padding: 13px; border-radius: 10px; font-weight: 700; font-size: 15px; cursor: pointer; }
+    .nav { position: sticky; top: 0; z-index: 20; background: rgba(251, 249, 245, 0.92); backdrop-filter: blur(10px); padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(234, 230, 223, 0.6); }
+    .logo { font-family: Georgia, "Times New Roman", serif; font-size: 28px; font-weight: 700; letter-spacing: -0.5px; color: var(--navy); cursor: pointer; display: flex; align-items: center; gap: 6px; }
+    .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block; margin-top: 6px; }
+    .nav-links { display: flex; gap: 18px; align-items: center; font-size: 14px; font-weight: 600; color: #334155; }
+    .nav-links span { cursor: pointer; }
+    .nav-pill { background: var(--navy); color: #fff; padding: 7px 14px; border-radius: 99px; font-size: 13px; }
+    .hero { padding: 18px 18px 8px; }
+    .hero-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .hero h1 { font-family: Georgia, "Times New Roman", serif; font-size: 26px; font-weight: 500; line-height: 1.15; letter-spacing: -0.4px; }
+    .zone-pill { background: var(--surface); border: 1px solid var(--border); padding: 8px 13px; border-radius: 99px; font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 5px; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04); cursor: pointer; white-space: nowrap; }
+    .search-row { display: flex; gap: 8px; margin-bottom: 14px; }
+    .search-input { flex: 1; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 13px 15px; font-size: 14px; outline: none; color: var(--navy); box-shadow: 0 2px 6px rgba(0,0,0,0.02); }
+    .search-input:focus { border-color: var(--navy); }
+    .search-btn { background: var(--navy); color: #fff; border: none; border-radius: 14px; padding: 0 20px; font-weight: 700; font-size: 14px; cursor: pointer; }
+    .pills { display: flex; gap: 8px; overflow-x: auto; padding: 4px 18px 14px; scrollbar-width: none; }
+    .pills::-webkit-scrollbar { display: none; }
+    .pill { background: var(--surface); border: 1px solid var(--border); color: var(--navy); padding: 9px 16px; border-radius: 99px; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: 0.15s; }
+    .pill.active { background: var(--navy); color: #fff; border-color: var(--navy); box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15); }
+    .sec-head { padding: 8px 18px 10px; display: flex; justify-content: space-between; align-items: center; }
+    .sec-head h2 { font-size: 17px; font-weight: 800; letter-spacing: -0.2px; }
+    .sec-head a { font-size: 12px; font-weight: 700; color: var(--emerald); text-decoration: none; cursor: pointer; }
+    .vendor-scroll { display: flex; gap: 14px; overflow-x: auto; padding: 0 18px 16px; scrollbar-width: none; }
+    .vendor-scroll::-webkit-scrollbar { display: none; }
+    .v-card { min-width: 255px; background: var(--surface); border-radius: 18px; border: 1px solid var(--border); overflow: hidden; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04); cursor: pointer; }
+    .v-banner { height: 112px; position: relative; background-size: cover; background-position: center; background-color: #EAE6DF; }
+    .v-promo { position: absolute; top: 10px; left: 10px; background: var(--amber); color: var(--navy); font-size: 11px; font-weight: 800; padding: 4px 9px; border-radius: 8px; }
+    .v-avatar { position: absolute; bottom: -16px; left: 14px; width: 42px; height: 42px; border-radius: 12px; background: var(--navy); color: #fff; font-family: Georgia, serif; font-size: 18px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 3px solid var(--surface); box-shadow: 0 2px 6px rgba(0,0,0,0.12); }
+    .v-body { padding: 22px 14px 14px; }
+    .v-title { font-size: 15px; font-weight: 800; }
+    .v-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-top: 5px; font-weight: 500; }
+    .v-tag { background: #ECFDF5; color: var(--emerald); font-weight: 700; padding: 2px 7px; border-radius: 6px; font-size: 11px; }
+    .feed { padding: 0 18px; display: flex; flex-direction: column; gap: 14px; }
+    .p-card { background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 14px; display: flex; gap: 14px; align-items: center; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.03); }
+    .p-img { width: 104px; height: 104px; border-radius: 14px; object-fit: cover; background: #F1EFEA; flex-shrink: 0; }
+    .p-info { flex: 1; min-width: 0; }
+    .p-vendor { font-size: 10px; font-weight: 800; letter-spacing: 0.8px; text-transform: uppercase; color: var(--muted); cursor: pointer; }
+    .p-name { font-size: 16px; font-weight: 700; line-height: 1.25; margin-top: 3px; color: var(--navy); }
+    .p-price { font-size: 16px; font-weight: 800; margin-top: 6px; color: var(--navy); }
+    .p-actions { display: flex; gap: 8px; margin-top: 10px; }
+    .btn-add { flex: 1; background: var(--surface); border: 1px solid #CBD5E1; color: var(--navy); padding: 8px 0; border-radius: 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .btn-buy { flex: 1.2; background: var(--navy); border: none; color: #fff; padding: 8px 0; border-radius: 10px; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .store-hero { text-align: center; padding: 24px 18px 18px; }
+    .store-circle { width: 76px; height: 76px; border-radius: 50%; background: var(--navy); color: #fff; font-family: Georgia, serif; font-size: 30px; display: flex; align-items: center; justify-content: center; margin: 0 auto 12px; box-shadow: 0 6px 18px rgba(15, 23, 42, 0.15); }
+    .store-name { font-family: Georgia, serif; font-size: 28px; font-weight: 500; }
+    .store-handle { font-size: 13px; color: var(--muted); margin-top: 3px; }
+    .store-bio { font-size: 14px; color: #475569; margin-top: 8px; }
+    .store-stats { display: flex; justify-content: center; gap: 18px; margin-top: 16px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 12px; }
+    .stat-box { text-align: center; flex: 1; }
+    .stat-val { font-size: 14px; font-weight: 800; color: var(--navy); }
+    .stat-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 18px; }
+    .g-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 10px; display: flex; flex-direction: column; }
+    .g-img { width: 100%; aspect-ratio: 1/1; border-radius: 12px; object-fit: cover; margin-bottom: 10px; background: #F1EFEA; }
+    .g-name { font-size: 14px; font-weight: 700; line-height: 1.25; }
+    .g-price { font-size: 14px; font-weight: 800; margin: 6px 0 10px; }
+    .cart-float { position: fixed; bottom: 18px; left: 18px; right: 18px; max-width: 444px; margin: 0 auto; z-index: 25; display: none; }
+    .cart-pill { width: 100%; background: var(--navy); color: #fff; border: none; padding: 15px 20px; border-radius: 16px; display: flex; justify-content: space-between; align-items: center; font-size: 15px; font-weight: 700; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25); cursor: pointer; }
+    .cart-badge { background: var(--amber); color: var(--navy); padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 800; }
+    .sheet-bg { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.5); z-index: 30; display: none; align-items: flex-end; justify-content: center; }
+    .sheet { background: var(--surface); width: 100%; max-width: 480px; border-radius: 24px 24px 0 0; padding: 22px; }
+    .sheet-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+    .field { width: 100%; border: 1px solid var(--border); background: var(--bg); border-radius: 12px; padding: 12px 14px; font-size: 14px; margin-bottom: 12px; outline: none; }
+    .checkout-btn { width: 100%; background: var(--emerald); color: #fff; border: none; padding: 15px; border-radius: 14px; font-size: 15px; font-weight: 800; cursor: pointer; }
+    .footer { text-align: center; font-size: 12px; color: var(--muted); padding: 28px 18px 10px; }
   </style>
 </head>
 <body>
-
-  <header class="header">
-    <div class="container flex-between">
-      <div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <span class="badge">ZELO</span>
-          <h1 style="font-size:18px;" id="vendorName">Mama Put Express</h1>
-        </div>
-        <div class="sub">Delivery: ₦<span id="deliveryFee">500</span> • 20-30 mins</div>
-      </div>
-      <span class="status">Open</span>
+  <header class="nav container">
+    <div class="logo" onclick="goHome()">Zelo<span class="logo-dot"></span></div>
+    <div class="nav-links">
+      <span onclick="alert('Order tracking connects to Supabase next!')">Orders</span>
+      <span class="nav-pill" onclick="alert('Vendor portal connects next!')">Vendor</span>
     </div>
   </header>
 
-  <div class="container cats" id="categoryBar"></div>
-  <main class="container menu" id="menuList"></main>
+  <div id="homeView" class="container">
+    <section class="hero">
+      <div class="hero-top">
+        <h1>What do you<br>need?</h1>
+        <button class="zone-pill" onclick="cycleZone()">📍 <span id="zoneText">Ado Ekiti • Campus</span> ▾</button>
+      </div>
+      <div class="search-row">
+        <input type="text" id="searchInput" class="search-input" placeholder="Search Amala, Jollof, Panadol..." oninput="renderFeed()">
+        <button class="search-btn" onclick="renderFeed()">Search</button>
+      </div>
+    </section>
 
-  <div class="cart-bar" id="cartBar">
-    <button class="cart-btn" onclick="openCart()">
-      <span id="cartCount">0 item(s)</span>
-      <span>View Cart • ₦<span id="cartTotal">0</span></span>
+    <div class="pills" id="catPills"></div>
+
+    <div class="sec-head">
+      <h2>Top storefronts near you</h2>
+      <a onclick="setCat('All')">See all</a>
+    </div>
+    <div class="vendor-scroll" id="vendorCarousel"></div>
+
+    <div class="sec-head">
+      <h2>Popular items</h2>
+    </div>
+    <div class="feed" id="productFeed"></div>
+  </div>
+
+  <div id="storeView" class="container" style="display:none;">
+    <div style="padding:14px 18px 0;">
+      <button class="zone-pill" onclick="goHome()">← Back to Zelo</button>
+    </div>
+    <div class="store-hero">
+      <div class="store-circle" id="stInitial">N</div>
+      <h1 class="store-name" id="stName">Nice Food</h1>
+      <div class="store-handle" id="stHandle">@nice_food</div>
+      <p class="store-bio" id="stBio">Freshly cooked local dishes & swallows delivered hot.</p>
+      <div class="store-stats">
+        <div class="stat-box">
+          <div class="stat-val" id="stRating">👍 98%</div>
+          <div class="stat-lbl">Rating</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="stTime">20-30'</div>
+          <div class="stat-lbl">Delivery</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-val" id="stFee">₦500</div>
+          <div class="stat-lbl">Fee</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sec-head">
+      <h2>Store Menu</h2>
+    </div>
+    <div class="grid-2" id="storeGrid"></div>
+  </div>
+
+  <footer class="footer container">Zelo • The Future of Local Commerce</footer>
+
+  <div class="cart-float" id="cartFloat">
+    <button class="cart-pill" onclick="openCheckout()">
+      <span><span class="cart-badge" id="cCount">0</span> View Zelo Bag</span>
+      <span>₦<span id="cTotal">0</span></span>
     </button>
   </div>
 
-  <div class="modal-bg" id="checkoutModal">
-    <div class="modal">
-      <div class="modal-head">
-        <h2 style="font-size:17px;">Your Zelo Order</h2>
-        <button onclick="closeCart()" style="background:none;border:none;color:#64748b;font-size:14px;">Close</button>
+  <div class="sheet-bg" id="sheetBg" onclick="if(event.target===this) closeCheckout()">
+    <div class="sheet">
+      <div class="sheet-top">
+        <strong style="font-family:Georgia,serif;font-size:20px;">Checkout</strong>
+        <button class="zone-pill" onclick="closeCheckout()">Close</button>
       </div>
-      <div class="cart-list" id="cartItems"></div>
-      <input type="text" id="addressInput" class="input" placeholder="Enter delivery hostel / street address...">
-      <button class="pay-btn" onclick="placeOrder()">
-        Pay ₦<span id="grandTotal">0</span> (Includes Delivery)
-      </button>
+      <div id="sheetItems" style="display:flex;flex-direction:column;gap:10px;margin-bottom:14px;"></div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:12px;">
+        <span>Delivery fee</span>
+        <span>₦500</span>
+      </div>
+      <input type="text" id="addrField" class="field" placeholder="Enter exact street, hostel, or landmark">
+      <button class="checkout-btn" onclick="triggerPaystack()">Pay ₦<span id="payTotal">0</span> Securely</button>
     </div>
   </div>
 
   <script>
-    const vendor = { name: "Mama Put Express", deliveryFee: 500 };
-    const categories = ["All", "Rice", "Swallow", "Drinks"];
-    const menu = [
-      { id: 1, name: "Jollof Rice & Chicken", desc: "Smoky party jollof + fried chicken", price: 2500, category: "Rice" },
-      { id: 2, name: "Fried Rice & Beef", desc: "Rich fried rice with peppered beef", price: 2200, category: "Rice" },
-      { id: 3, name: "Pounded Yam & Egusi", desc: "Freshly pounded with assorted meat", price: 3000, category: "Swallow" },
-      { id: 4, name: "Chilled Zobo (50cl)", desc: "Natural hibiscus drink with ginger", price: 500, category: "Drinks" }
+    const zones = ["Ado Ekiti • Campus", "Ado Ekiti • GRA", "Ado Ekiti • Basiri", "Iworoko"];
+    let zoneIdx = 0;
+
+    const vendors = [
+      { slug: "nice-food", name: "Nice Food", handle: "@nice_food", bio: "We sell nice foods & hot swallows.", time: "20-30 min", fee: 500, rating: "98%", promo: "Free Delivery", banner: "https://images.unsplash.com/photo-1604329760661-e71dc83f8f26?auto=format&fit=crop&w=800&q=80" },
+      { slug: "chicken-republic", name: "Chicken Republic", handle: "@chicken_rep", bio: "Soulfully spiced fried chicken & rice meals.", time: "25-40 min", fee: 700, rating: "95%", promo: "-20% Orders ₦4k+", banner: "https://images.unsplash.com/photo-1626082927389-6cd097cdc6ec?auto=format&fit=crop&w=800&q=80" },
+      { slug: "medplus-pharmacy", name: "CarePlus Pharmacy", handle: "@careplus_rx", bio: "Genuine essentials, pain relief & first aid.", time: "15-25 min", fee: 400, rating: "99%", promo: "Express 15m", banner: "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?auto=format&fit=crop&w=800&q=80" }
     ];
-    let selectedCat = "All";
+
+    const products = [
+      { id: 1, vendorSlug: "nice-food", vendorName: "NICE FOOD", name: "Pounded yam & egusi soup", price: 3500, cat: "Food", img: "https://images.unsplash.com/photo-1604329760661-e71dc83f8f26?auto=format&fit=crop&w=500&q=80" },
+      { id: 2, vendorSlug: "nice-food", vendorName: "NICE FOOD", name: "Amala & ewedu with assorted", price: 3000, cat: "Food", img: "https://images.unsplash.com/photo-1546069901-ba9599a7e63c?auto=format&fit=crop&w=500&q=80" },
+      { id: 3, vendorSlug: "chicken-republic", vendorName: "CHICKEN REPUBLIC", name: "Smoky Jollof Rice & Chicken", price: 2800, cat: "Food", img: "https://images.unsplash.com/photo-1512058564366-18510be2db19?auto=format&fit=crop&w=500&q=80" },
+      { id: 4, vendorSlug: "medplus-pharmacy", vendorName: "CAREPLUS PHARMACY", name: "Emzor Paracetamol & Vitamin C", price: 1500, cat: "Pharmacy", img: "https://images.unsplash.com/photo-1584308666744-24d5c474f2ae?auto=format&fit=crop&w=500&q=80" },
+      { id: 5, vendorSlug: "nice-food", vendorName: "NICE FOOD", name: "White rice, plantain & stew", price: 2500, cat: "Groceries", img: "https://images.unsplash.com/photo-1596797038530-2c107229654b?auto=format&fit=crop&w=500&q=80" }
+    ];
+
+    const cats = [
+      { id: "All", label: "All Items" },
+      { id: "Food", label: "🍔 Food" },
+      { id: "Pharmacy", label: "💊 Pharmacy" },
+      { id: "Groceries", label: "🛒 Essentials" }
+    ];
+
+    let activeCat = "All";
     let cart = [];
 
-    function renderCategories() {
-      document.getElementById("categoryBar").innerHTML = categories.map(cat =>
-        `<button class="cat-btn ${selectedCat === cat ? 'active' : ''}" onclick="setCategory('${cat}')">${cat}</button>`
+    function cycleZone() {
+      zoneIdx = (zoneIdx + 1) % zones.length;
+      document.getElementById("zoneText").textContent = zones[zoneIdx];
+    }
+
+    function renderPills() {
+      document.getElementById("catPills").innerHTML = cats.map(c =>
+        `<button class="pill ${activeCat === c.id ? 'active' : ''}" onclick="setCat('${c.id}')">${c.label}</button>`
       ).join("");
     }
 
-    function setCategory(cat) {
-      selectedCat = cat;
-      renderCategories();
-      renderMenu();
+    function setCat(c) {
+      activeCat = c;
+      renderPills();
+      renderFeed();
     }
 
-    function renderMenu() {
-      const items = selectedCat === "All" ? menu : menu.filter(i => i.category === selectedCat);
-      document.getElementById("menuList").innerHTML = items.map(item => `
-        <div class="card">
-          <div>
-            <h3>${item.name}</h3>
-            <p>${item.desc}</p>
-            <div class="price">₦${item.price.toLocaleString()}</div>
+    function renderVendors() {
+      document.getElementById("vendorCarousel").innerHTML = vendors.map(v => `
+        <div class="v-card" onclick="openStore('${v.slug}')">
+          <div class="v-banner" style="background-image:url('${v.banner}')">
+            <span class="v-promo">${v.promo}</span>
+            <div class="v-avatar">${v.name.charAt(0)}</div>
           </div>
-          <button class="add-btn" onclick="addToCart(${item.id})">+ Add</button>
+          <div class="v-body">
+            <div class="v-title">${v.name}</div>
+            <div class="v-meta">
+              <span class="v-tag">₦${v.fee}</span>
+              <span>• ${v.time} •</span>
+              <span>👍 ${v.rating}</span>
+            </div>
+          </div>
         </div>
       `).join("");
     }
 
-    function addToCart(id) {
-      const item = menu.find(i => i.id === id);
-      const found = cart.find(i => i.id === id);
-      if (found) found.qty++;
-      else cart.push({ ...item, qty: 1 });
-      updateCartUI();
+    function renderFeed() {
+      const q = document.getElementById("searchInput").value.toLowerCase();
+      const filtered = products.filter(p =>
+        (activeCat === "All" || p.cat === activeCat) &&
+        (p.name.toLowerCase().includes(q) || p.vendorName.toLowerCase().includes(q))
+      );
+      document.getElementById("productFeed").innerHTML = filtered.map(p => `
+        <div class="p-card">
+          <img class="p-img" src="${p.img}" alt="${p.name}" loading="lazy">
+          <div class="p-info">
+            <div class="p-vendor" onclick="openStore('${p.vendorSlug}')">${p.vendorName} ›</div>
+            <div class="p-name">${p.name}</div>
+            <div class="p-price">₦${p.price.toLocaleString()}</div>
+            <div class="p-actions">
+              <button class="btn-add" onclick="addItem(${p.id}, false)">Add</button>
+              <button class="btn-buy" onclick="addItem(${p.id}, true)">Buy Now</button>
+            </div>
+          </div>
+        </div>
+      `).join("");
     }
 
-    function updateCartUI() {
-      const count = cart.reduce((s, i) => s + i.qty, 0);
-      const total = cart.reduce((s, i) => s + i.price * i.qty, 0);
-      document.getElementById("cartBar").style.display = count > 0 ? "block" : "none";
-      document.getElementById("cartCount").textContent = count + " item(s)";
-      document.getElementById("cartTotal").textContent = total.toLocaleString();
-      document.getElementById("grandTotal").textContent = (total + vendor.deliveryFee).toLocaleString();
-      document.getElementById("cartItems").innerHTML = cart.map(i => `
-        <div class="flex-between" style="font-size:14px;">
-          <span>${i.qty}x ${i.name}</span>
+    function openStore(slug) {
+      const v = vendors.find(x => x.slug === slug) || vendors[0];
+      document.getElementById("homeView").style.display = "none";
+      document.getElementById("storeView").style.display = "block";
+      document.getElementById("stInitial").textContent = v.name.charAt(0);
+      document.getElementById("stName").textContent = v.name;
+      document.getElementById("stHandle").textContent = v.handle;
+      document.getElementById("stBio").textContent = v.bio;
+      document.getElementById("stRating").textContent = "👍 " + v.rating;
+      document.getElementById("stTime").textContent = v.time;
+      document.getElementById("stFee").textContent = "₦" + v.fee;
+
+      const storeItems = products.filter(p => p.vendorSlug === v.slug);
+      document.getElementById("storeGrid").innerHTML = storeItems.map(p => `
+        <div class="g-card">
+          <img class="g-img" src="${p.img}" alt="${p.name}">
+          <div class="g-name">${p.name}</div>
+          <div class="g-price">₦${p.price.toLocaleString()}</div>
+          <button class="btn-buy" style="width:100%;padding:9px;" onclick="addItem(${p.id}, false)">+ Add</button>
+        </div>
+      `).join("");
+      window.scrollTo(0, 0);
+    }
+
+    function goHome() {
+      document.getElementById("storeView").style.display = "none";
+      document.getElementById("homeView").style.display = "block";
+      window.scrollTo(0, 0);
+    }
+
+    function addItem(id, instantBuy) {
+      const item = products.find(p => p.id === id);
+      const existing = cart.find(c => c.id === id);
+      if (existing) existing.qty++;
+      else cart.push({ ...item, qty: 1 });
+      syncCart();
+      if (instantBuy) openCheckout();
+    }
+
+    function syncCart() {
+      const qty = cart.reduce((s, i) => s + i.qty, 0);
+      const sum = cart.reduce((s, i) => s + i.price * i.qty, 0);
+      document.getElementById("cartFloat").style.display = qty > 0 ? "block" : "none";
+      document.getElementById("cCount").textContent = qty;
+      document.getElementById("cTotal").textContent = sum.toLocaleString();
+      document.getElementById("payTotal").textContent = (sum + 500).toLocaleString();
+      document.getElementById("sheetItems").innerHTML = cart.map(i => `
+        <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:600;">
+          <span>${i.qty}× ${i.name}</span>
           <span>₦${(i.price * i.qty).toLocaleString()}</span>
         </div>
       `).join("");
     }
 
-    function openCart() { document.getElementById("checkoutModal").style.display = "flex"; }
-    function closeCart() { document.getElementById("checkoutModal").style.display = "none"; }
+    function openCheckout() { document.getElementById("sheetBg").style.display = "flex"; }
+    function closeCheckout() { document.getElementById("sheetBg").style.display = "none"; }
 
-    function placeOrder() {
-      const addr = document.getElementById("addressInput").value.trim();
-      if (!addr) return alert("Please enter your delivery address.");
-      const total = cart.reduce((s, i) => s + i.price * i.qty, 0) + vendor.deliveryFee;
-      alert("Ready to trigger Paystack payment for ₦" + total.toLocaleString());
+    function triggerPaystack() {
+      const addr = document.getElementById("addrField").value.trim();
+      if (!addr) return alert("Enter your delivery location first.");
+      alert("Order locked in! Ready to wire Paystack + Supabase.");
     }
 
-    renderCategories();
-    renderMenu();
+    renderPills();
+    renderVendors();
+    renderFeed();
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("vendor")) openStore(params.get("vendor"));
   </script>
 </body>
 </html>
