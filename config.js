@@ -1,5 +1,6 @@
 window.ZELO_CONFIG = {
-  SUPABASE_URL: "https://xemekbkqqzeefwkhcpjs.supabase.co",
-  SUPABASE_ANON_KEY: "sb_publishable_vDzhso7JwlQbnE6agDy2AA_ypvhk9Pz",
-  PAYSTACK_PUBLIC_KEY: "pk_test_a173d329c7ac1993257e0bab42b0143ecf84eda8"
+  SUPABASE_URL: "https://YOUR_PROJECT_ID.supabase.co",
+  SUPABASE_ANON_KEY: "YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY",
+  PAYSTACK_PUBLIC_KEY: "pk_test_YOUR_PAYSTACK_TEST_PUBLIC_KEY",
+  WORKER_URL: "https://zelo-api.YOUR_SUBDOMAIN.workers.dev"
 };
