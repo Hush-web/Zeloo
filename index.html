@@ -531,6 +531,13 @@
         saveBag();
         syncCart();
         if (cart.length === 0) closeCheckout();
+      function clearCart() {
+        if (cart.length === 0) return;
+        cart = [];
+        saveBag();
+        syncCart();
+        closeCheckout();
+      }
       }
       const PLATFORM_FEE_NAIRA = 300;
 
@@ -654,8 +661,21 @@
         const { error } = await db.rpc("create_zelo_order", {
           p_order_code: orderCode,
           p_vendor_id: vendorId,
-            p_delivery_fee_paid_on_delivery: false,
-          p_courier_name: courierName
+          p_customer_name: name,
+          p_customer_phone: phone,
+          p_buyer_email_hash: emailHash,
+          p_delivery_zone: zone,
+          p_delivery_address: addr,
+          p_rider_note: note,
+          p_items: orderItems,
+          p_subtotal: sub,
+          p_delivery_fee: fee,
+          p_platform_fee: platFee,
+          p_total_amount: totalNaira,
+          p_delivery_fee_paid_on_delivery: false,
+          p_courier_name: courierName,
+          p_delivery_code: deliveryCode,
+          p_paystack_ref: paystackRef
         });
 
         if (error) {
