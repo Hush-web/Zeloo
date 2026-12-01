@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <title>Zelo Vendor Studio — Onboard & Manage Storefront</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="config.js"></script>
+  <style>
+    :root {
+      --bg: #FBF9F5;
+      --surface: #FFFFFF;
+      --navy: #0F172A;
+      --emerald: #00A082;
+      --amber: #FFC244;
+      --red: #E11D48;
+      --muted: #64748B;
+      --border: #EAE6DF;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--navy); padding-bottom: 60px; }
+    .container { max-width: 480px; margin: 0 auto; padding: 0 18px; }
+    .nav { background: rgba(251, 249, 245, 0.94); padding: 14px 18px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 20; }
+    .logo { font-family: Georgia, serif; font-size: 26px; font-weight: 700; color: var(--navy); text-decoration: none; display: flex; align-items: center; gap: 6px; }
+    .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block; margin-top: 5px; }
+    .pill-btn { background: var(--surface); border: 1px solid var(--border); padding: 7px 13px; border-radius: 99px; font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: none; color: var(--navy); }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; margin-top: 16px; }
+    h1, h2 { font-family: Georgia, serif; font-weight: 500; }
+    .lbl { display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin: 12px 0 4px; }
+    .field { width: 100%; border: 1px solid var(--border); background: var(--bg); border-radius: 12px; padding: 11px 13px; font-size: 14px; outline: none; color: var(--navy); }
+    .field:focus { border-color: var(--navy); background: #fff; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .btn-primary { width: 100%; background: var(--navy); color: #fff; border: none; padding: 14px; border-radius: 14px; font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 14px; }
+    .btn-emerald { width: 100%; background: var(--emerald); color: #fff; border: none; padding: 14px; border-radius: 14px; font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 14px; }
+    .tabs { display: flex; gap: 8px; margin-top: 16px; }
+    .tabs button { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; font-weight: 700; cursor: pointer; }
+    .tabs button.active { background: var(--navy); color: #fff; border-color: var(--navy); }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 800; background: #FEF3C7; color: #92400E; text-transform: uppercase; }
+    .del-btn { background: none; border: none; color: var(--red); font-size: 12px; font-weight: 700; cursor: pointer; }
+    .muted { font-size: 12px; color: var(--muted); line-height: 1.45; }
+  </style>
+</head>
+<body>
+  <header class="nav" style="max-width:480px;margin:0 auto;">
+    <a class="logo" href="index.html">Zelo<span class="logo-dot"></span></a>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <a class="pill-btn" href="index.html">← Marketplace</a>
+      <button id="logoutBtn" class="pill-btn" style="display:none;color:var(--red);" onclick="signOut()">Sign Out</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <!-- 1. VENDOR ONBOARDING / LOGIN -->
+    <div id="authSection" class="card">
+      <h1 style="font-size:25px; margin-bottom:6px;">Become a Zelo Vendor</h1>
+      <p class="muted">Create your storefront, publish products, connect your payout bank account, and dispatch orders via 3rd-party riders.</p>
+
+      <div class="tabs" style="margin-bottom:8px;">
+        <button id="authTabSignup" class="active" onclick="setAuthMode('signup')">Create Vendor Account</button>
+        <button id="authTabLogin" onclick="setAuthMode('login')">Vendor Sign In</button>
+      </div>
+
+      <label class="lbl">Business Email *</label>
+      <input type="email" id="authEmail" class="field" placeholder="kitchen@yourdomain.com">
+
+      <label class="lbl">Password (min 6 chars) *</label>
+      <input type="password" id="authPass" class="field" placeholder="••••••••">
+
+      <button id="authSubmitBtn" class="btn-emerald" onclick="handleAuth()">Create Vendor Account</button>
+    </div>
+
+    <!-- 2. AUTHENTICATED VENDOR STUDIO -->
+    <div id="studioSection" style="display:none;">
+      <div class="card" style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <strong id="studioStoreTitle" style="font-size:17px;">Set Up Your Storefront</strong>
+          <div id="studioStoreLink" class="muted">Complete your store profile below to go live</div>
+        </div>
+        <a id="previewLink" class="pill-btn" href="index.html" target="_blank" style="display:none;">View Store ↗</a>
+      </div>
+
+      <div class="tabs">
+        <button id="tOrders" class="active" onclick="showTab('orders')">Orders (<span id="vOrderCount">0</span>)</button>
+        <button id="tMenu" onclick="showTab('menu')">Menu / Items</button>
+        <button id="tStore" onclick="showTab('store')">Store & Payout</button>
+      </div>
+
+      <!-- TAB A: 3RD-PARTY ORDER DISPATCH -->
+      <div id="paneOrders"></div>
+
+      <!-- TAB B: ADD & MANAGE PRODUCTS -->
+      <div id="paneMenu" style="display:none;">
+        <div class="card">
+          <h2 style="font-size:19px;margin-bottom:4px;">Add Product</h2>
+          <label class="lbl">Product Name *</label>
+          <input type="text" id="pName" class="field" placeholder="e.g. Pounded Yam & Egusi">
+
+          <label class="lbl">Description</label>
+          <input type="text" id="pDesc" class="field" placeholder="e.g. Served with 2 assorted beef & ponmo">
+
+          <div class="row-2">
+            <div>
+              <label class="lbl">Price (₦) *</label>
+              <input type="number" id="pPrice" class="field" placeholder="3500">
+            </div>
+            <div>
+              <label class="lbl">Category</label>
+              <select id="pCat" class="field">
+                <option value="Food">Food</option>
+                <option value="Pharmacy">Pharmacy</option>
+                <option value="Groceries">Essentials</option>
+              </select>
+            </div>
+          </div>
+
+          <label class="lbl">Upload Product Photo (or paste URL)</label>
+          <input type="file" id="pFile" accept="image/*" class="field" style="padding:8px;">
+          <input type="url" id="pUrl" class="field" style="margin-top:6px;" placeholder="Or paste https:// image URL">
+
+          <button id="saveProdBtn" class="btn-emerald" onclick="addProduct()">Publish Product</button>
+        </div>
+        <div id="myProductsList"></div>
+      </div>
+
+      <!-- TAB C: STOREFRONT & PAYOUT SETUP -->
+      <div id="paneStore" style="display:none;">
+        <div class="card">
+          <h2 style="font-size:19px;margin-bottom:4px;">Storefront & Payout Details</h2>
+          <p class="muted">Customers see your storefront on Zelo. Payouts connect via Paystack subaccounts.</p>
+
+          <label class="lbl">Store Name *</label>
+          <input type="text" id="sName" class="field" placeholder="e.g. Nice Food Kitchen">
+
+          <div class="row-2">
+            <div>
+              <label class="lbl">@Handle *</label>
+              <input type="text" id="sHandle" class="field" placeholder="@nice_food">
+            </div>
+            <div>
+              <label class="lbl">3rd-Party Dispatch Fee (₦)</label>
+              <input type="number" id="sFee" class="field" value="500">
+            </div>
+          </div>
+
+          <div class="row-2">
+            <div>
+              <label class="lbl">Primary Zone</label>
+              <select id="sZone" class="field">
+                <option value="Ado Ekiti • Campus">Ado Ekiti • Campus</option>
+                <option value="Ado Ekiti • GRA">Ado Ekiti • GRA</option>
+                <option value="Ado Ekiti • Basiri">Ado Ekiti • Basiri</option>
+                <option value="Iworoko">Iworoko</option>
+              </select>
+            </div>
+            <div>
+              <label class="lbl">Est. Prep + Rider Time</label>
+              <input type="text" id="sTime" class="field" value="25-40 min">
+            </div>
+          </div>
+
+          <label class="lbl">Store Bio</label>
+          <input type="text" id="sBio" class="field" placeholder="Freshly prepared meals delivered fast.">
+
+          <label class="lbl">Store Cover Banner Photo</label>
+          <input type="file" id="sBannerFile" accept="image/*" class="field" style="padding:8px;">
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;">
+          <strong style="font-size:13px;">🏦 Bank Account for Vendor Payouts</strong>
+
+          <label class="lbl">Settlement Bank</label>
+          <select id="sBank" class="field">
+            <option value="058" data-label="GTBank">Guaranty Trust Bank (GTBank)</option>
+            <option value="044" data-label="Access Bank">Access Bank</option>
+            <option value="999992" data-label="OPay">OPay Digital Services</option>
+            <option value="999991" data-label="PalmPay">PalmPay</option>
+            <option value="50211" data-label="Kuda">Kuda Microfinance Bank</option>
+            <option value="057" data-label="Zenith Bank">Zenith Bank</option>
+            <option value="033" data-label="UBA">UBA</option>
+            <option value="011" data-label="First Bank">First Bank</option>
+          </select>
+
+          <div class="row-2">
+            <div>
+              <label class="lbl">Account Number (10 digits)</label>
+              <input type="text" id="sAcctNum" class="field" maxlength="10" placeholder="0123456789">
+            </div>
+            <div>
+              <label class="lbl">Account Name</label>
+              <input type="text" id="sAcctName" class="field" placeholder="Account Holder Name">
+            </div>
+          </div>
+
+          <button id="saveStoreBtn" class="btn-primary" onclick="saveStore()">Save Storefront & Payout</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const cfg = window.ZELO_CONFIG || {};
+    const db = (cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID"))
+      ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY)
+      : null;
+
+    let authMode = "signup";
+    let currentUser = null;
+    let myVendor = null;
+    let myProducts = [];
+    let myOrders = [];
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      document.getElementById("authTabSignup").classList.toggle("active", mode === "signup");
+      document.getElementById("authTabLogin").classList.toggle("active", mode === "login");
+      document.getElementById("authSubmitBtn").textContent = mode === "signup" ? "Create Vendor Account" : "Sign In to Vendor Studio";
+    }
+
+    async function handleAuth() {
+      if (!db) return alert("Configure Supabase keys in config.js first.");
+      const email = document.getElementById("authEmail").value.trim();
+      const password = document.getElementById("authPass").value;
+      if (!email || password.length < 6) return alert("Enter a valid email and 6+ character password.");
+
+      const res = authMode === "signup"
+        ? await db.auth.signUp({ email, password })
+        : await db.auth.signInWithPassword({ email, password });
+
+      if (res.error) return alert(res.error.message);
+      await checkSession();
+    }
+
+    async function signOut() {
+      await db.auth.signOut();
+      currentUser = null;
+      myVendor = null;
+      document.getElementById("authSection").style.display = "block";
+      document.getElementById("studioSection").style.display = "none";
+      document.getElementById("logoutBtn").style.display = "none";
+    }
+
+    async function checkSession() {
+      if (!db) return;
+      const { data } = await db.auth.getUser();
+      if (!data.user) return;
+
+      currentUser = data.user;
+      document.getElementById("authSection").style.display = "none";
+      document.getElementById("studioSection").style.display = "block";
+      document.getElementById("logoutBtn").style.display = "inline-block";
+
+      const { data: vData } = await db.from("vendors").select("*").eq("owner_id", currentUser.id).maybeSingle();
+      myVendor = vData;
+
+      if (!myVendor) {
+        showTab("store");
+        return;
+      }
+
+      const subInfo = myVendor.paystack_subaccount_code ? ` • ${myVendor.paystack_subaccount_code}` : "";
+      document.getElementById("studioStoreTitle").textContent = myVendor.name;
+      document.getElementById("studioStoreLink").textContent = `${myVendor.handle} • ${myVendor.payout_bank} (****${myVendor.payout_acct_last4})${subInfo}`;
+      const prev = document.getElementById("previewLink");
+      prev.href = `index.html?vendor=${myVendor.slug}`;
+      prev.style.display = "inline-block";
+
+      document.getElementById("sName").value = myVendor.name;
+      document.getElementById("sHandle").value = myVendor.handle;
+      document.getElementById("sFee").value = myVendor.delivery_fee;
+      document.getElementById("sZone").value = myVendor.zone;
+      document.getElementById("sTime").value = myVendor.prep_time;
+      document.getElementById("sBio").value = myVendor.bio;
+      document.getElementById("sAcctName").value = myVendor.payout_acct_name || "";
+
+      await Promise.all([loadMyProducts(), loadMyOrders()]);
+    }
+
+    function showTab(tab) {
+      ["orders", "menu", "store"].forEach(t => {
+        document.getElementById("pane" + t.charAt(0).toUpperCase() + t.slice(1)).style.display = t === tab ? "block" : "none";
+      });
+      document.getElementById("tOrders").classList.toggle("active", tab === "orders");
+      document.getElementById("tMenu").classList.toggle("active", tab === "menu");
+      document.getElementById("tStore").classList.toggle("active", tab === "store");
+    }
+
+    async function uploadImage(file, folder) {
+      if (!file) return "";
+      const ext = file.name.split(".").pop();
+      const path = `${currentUser.id}/${folder}-${Date.now()}.${ext}`;
+      const { error } = await db.storage.from("zelo-images").upload(path, file, { upsert: true });
+      if (error) {
+        alert("Image upload failed: " + error.message);
+        return "";
+      }
+      const { data } = db.storage.from("zelo-images").getPublicUrl(path);
+      return data.publicUrl;
+    }
+
+    async function saveStore() {
+      const name = document.getElementById("sName").value.trim();
+      let handle = document.getElementById("sHandle").value.trim();
+      const fee = Number(document.getElementById("sFee").value || 500);
+      const zone = document.getElementById("sZone").value;
+      const prepTime = document.getElementById("sTime").value.trim() || "25-40 min";
+      const bio = document.getElementById("sBio").value.trim();
+      const bankSelect = document.getElementById("sBank");
+      const bankCode = bankSelect.value;
+      const bankLabel = bankSelect.options[bankSelect.selectedIndex]?.dataset.label || bankCode;
+      const acctNum = document.getElementById("sAcctNum").value.trim();
+      const acctName = document.getElementById("sAcctName").value.trim();
+      const bannerFile = document.getElementById("sBannerFile").files[0];
+
+      if (!name || !handle) return alert("Store Name and @Handle are required.");
+      if (!myVendor && (acctNum.length !== 10 || !acctName)) {
+        return alert("Enter a valid 10-digit bank account number and account name for payouts.");
+      }
+      if (!handle.startsWith("@")) handle = "@" + handle;
+      const slug = handle.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
+
+      const btn = document.getElementById("saveStoreBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+
+      let bannerUrl = myVendor?.banner_url || "";
+      if (bannerFile) bannerUrl = await uploadImage(bannerFile, "banner");
+
+      let subaccountCode = myVendor?.paystack_subaccount_code || "";
+      const workerUrl = cfg.WORKER_URL || "";
+
+      // Create Paystack Subaccount via Cloudflare Worker when bank details are entered & WORKER_URL is configured
+      if (workerUrl && !workerUrl.includes("YOUR_SUBDOMAIN") && acctNum.length === 10 && acctName) {
+        try {
+          const subRes = await fetch(`${workerUrl}/api/create-subaccount`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              businessName: acctName || name,
+              bankCode,
+              accountNumber: acctNum,
+              percentageCharge: 10
+            })
+          });
+          const subData = await subRes.json();
+          if (subRes.ok && subData.subaccountCode) {
+            subaccountCode = subData.subaccountCode;
+          } else if (subData.error) {
+            alert("Note: Store saved, but Paystack subaccount returned: " + subData.error);
+          }
+        } catch (err) {
+          console.warn("Subaccount worker call skipped/failed:", err);
+        }
+      }
+
+      const payload = {
+        owner_id: currentUser.id,
+        slug,
+        name,
+        handle,
+        bio,
+        zone,
+        prep_time: prepTime,
+        delivery_fee: fee,
+        banner_url: bannerUrl,
+        payout_bank: bankLabel,
+        payout_acct_last4: acctNum ? acctNum.slice(-4) : (myVendor?.payout_acct_last4 || ""),
+        payout_acct_name: acctName || (myVendor?.payout_acct_name || ""),
+        paystack_subaccount_code: subaccountCode
+      };
+
+      const { error } = myVendor
+        ? await db.from("vendors").update(payload).eq("id", myVendor.id)
+        : await db.from("vendors").insert(payload);
+
+      btn.disabled = false;
+      btn.textContent = "Save Storefront & Payout";
+
+      if (error) return alert(error.message);
+      document.getElementById("sAcctNum").value = "";
+      alert(subaccountCode ? `Storefront saved! Subaccount: ${subaccountCode}` : "Storefront saved!");
+      await checkSession();
+      showTab("menu");
+    }
+
+    async function loadMyProducts() {
+      if (!myVendor) return;
+      const { data } = await db.from("products").select("*").eq("vendor_id", myVendor.id).order("created_at", { ascending: false });
+      myProducts = data || [];
+      document.getElementById("myProductsList").innerHTML = myProducts.map(p => `
+        <div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;">
+          <div>
+            <strong style="font-size:14px;">${p.name}</strong>
+            <div class="muted">₦${Number(p.price).toLocaleString()} • ${p.category}</div>
+          </div>
+          <button class="del-btn" onclick="deleteProduct('${p.id}')">Delete</button>
+        </div>
+      `).join("");
+    }
+
+    async function addProduct() {
+      if (!myVendor) return alert("Please set up your storefront in 'Store & Payout' first.");
+      const name = document.getElementById("pName").value.trim();
+      const description = document.getElementById("pDesc").value.trim();
+      const price = Number(document.getElementById("pPrice").value);
+      const category = document.getElementById("pCat").value;
+      const file = document.getElementById("pFile").files[0];
+      let imageUrl = document.getElementById("pUrl").value.trim();
+
+      if (!name || !price) return alert("Enter product name and price.");
+
+      const btn = document.getElementById("saveProdBtn");
+      btn.disabled = true;
+      btn.textContent = "Publishing...";
+
+      if (file) imageUrl = await uploadImage(file, "prod");
+
+      const { error } = await db.from("products").insert({
+        vendor_id: myVendor.id,
+        name,
+        description,
+        price,
+        category,
+        image_url: imageUrl,
+        in_stock: true
+      });
+
+      btn.disabled = false;
+      btn.textContent = "Publish Product";
+
+      if (error) return alert(error.message);
+      document.getElementById("pName").value = "";
+      document.getElementById("pDesc").value = "";
+      document.getElementById("pPrice").value = "";
+      document.getElementById("pUrl").value = "";
+      await loadMyProducts();
+      alert("Product live on your storefront!");
+    }
+
+    async function deleteProduct(id) {
+      await db.from("products").delete().eq("id", id);
+      await loadMyProducts();
+    }
+
+    async function loadMyOrders() {
+      if (!myVendor) return;
+      const { data } = await db.from("orders").select("*").eq("vendor_id", myVendor.id).order("created_at", { ascending: false });
+      myOrders = data || [];
+      document.getElementById("vOrderCount").textContent = myOrders.length;
+
+      const pane = document.getElementById("paneOrders");
+      if (myOrders.length === 0) {
+        pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${myVendor.name} yet.</div>`;
+        return;
+      }
+
+      pane.innerHTML = myOrders.map(o => `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong>${o.order_code} • ₦${Number(o.total_amount).toLocaleString()}</strong>
+            <span class="badge">${o.dispatch_status.replaceAll("_", " ")}</span>
+          </div>
+          <div style="font-size:13px;margin-bottom:8px;">
+            ${(o.items || []).map(i => `${i.qty}× ${i.name}`).join(", ")}
+          </div>
+          <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
+            ${o.pii_redacted
+              ? `<span class="muted">🔒 Buyer contact & address redacted (24h post-delivery privacy rule)</span>`
+              : `<div>👤 <strong>${o.buyer_name}</strong> (${o.buyer_phone})</div>
+                 <div>📍 <strong>${o.delivery_zone}:</strong> ${o.delivery_address}</div>
+                 ${o.delivery_note ? `<div>📝 Note: ${o.delivery_note}</div>` : ""}`
+            }
+          </div>
+
+          <label class="lbl" style="margin-top:0;">3rd-Party Rider Details (Optional)</label>
+          <div style="display:flex;gap:6px;margin-bottom:8px;">
+            <input type="text" id="rider_${o.id}" class="field" style="padding:8px;" value="${o.rider_info || ""}" placeholder="e.g. Dispatch Rider Musa - 0803...">
+            <button class="pill-btn" onclick="saveRider('${o.id}')">Save</button>
+          </div>
+
+          <label class="lbl">Update Fulfillment & 3rd-Party Dispatch Status</label>
+          <select class="field" style="padding:9px;" onchange="updateStatus('${o.id}', this.value)">
+            <option value="paid" ${o.dispatch_status === 'paid' ? 'selected' : ''}>Paid (New Order)</option>
+            <option value="preparing" ${o.dispatch_status === 'preparing' ? 'selected' : ''}>Preparing in Kitchen / Store</option>
+            <option value="ready_for_rider" ${o.dispatch_status === 'ready_for_rider' ? 'selected' : ''}>Ready for 3rd-Party Rider Pickup</option>
+            <option value="in_transit" ${o.dispatch_status === 'in_transit' ? 'selected' : ''}>Handed to 3rd-Party Rider (In Transit)</option>
+            <option value="delivered" ${o.dispatch_status === 'delivered' ? 'selected' : ''}>Delivered (Starts 24h PII Redaction)</option>
+          </select>
+        </div>
+      `).join("");
+    }
+
+    async function saveRider(orderId) {
+      const info = document.getElementById("rider_" + orderId).value.trim();
+      await db.from("orders").update({ rider_info: info }).eq("id", orderId);
+      alert("3rd-party rider info updated for buyer tracking!");
+    }
+
+    async function updateStatus(orderId, status) {
+      await db.from("orders").update({ dispatch_status: status }).eq("id", orderId);
+      await loadMyOrders();
+    }
+
+    checkSession();
+  </script>
+</body>
+</html>
