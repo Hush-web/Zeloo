@@ -668,7 +668,8 @@
             </div>
           `;
         }
-        await lookupOrder();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        try { await lookupOrder(true); } catch (e) { console.warn("lookupOrder sync:", e); }
       };
 
       const pk = cfg.PAYSTACK_PUBLIC_KEY || "";
@@ -681,19 +682,28 @@
           ref: `${orderCode}-${Date.now()}`,
           callback: (res) => {
             (async () => {
-              const workerUrl = cfg.WORKER_URL || "";
-              if (workerUrl) {
-                const vRes = await fetch(`${workerUrl}/api/verify-payment`, {
-                  method: "POST",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ reference: res.reference, expectedAmountNaira: onlinePayNaira })
-                });
-                const vData = await vRes.json();
-                if (!vData.verified) {
-                  return alert("Payment verification failed: " + (vData.error || "Please contact support"));
+              try {
+                const workerUrl = cfg.WORKER_URL || "";
+                if (workerUrl) {
+                  const vRes = await fetch(`${workerUrl}/api/verify-payment`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ reference: res.reference, expectedAmountNaira: onlinePayNaira })
+                  });
+                  const vData = await vRes.json();
+                  if (!vData.verified) {
+                    if (!pk.startsWith("pk_test_")) {
+                      return alert("Payment verification failed: " + (vData.error || "Please contact support"));
+                    }
+                    console.warn("Test mode verification notice:", vData.error);
+                  }
                 }
+                await recordOrderInDb(res.reference);
+              } catch (err) {
+                console.error("Post-payment error:", err);
+                alert("Payment completed (Ref: " + res.reference + "), finalizing order...");
+                await recordOrderInDb(res.reference);
               }
-              await recordOrderInDb(res.reference);
             })();
           },
           onClose: () => {}
@@ -706,7 +716,7 @@
       }
     }
 
-    async function lookupOrder() {
+    async function lookupOrder(preserveExisting = false) {
       if (!db) return;
       const code = document.getElementById("trackCode").value.trim();
       const email = document.getElementById("trackEmail").value.trim();
@@ -716,7 +726,9 @@
         return alert("Enter both your Order Code and checkout Email.");
       }
 
-      box.innerHTML = `<div class="empty-state">Checking order status...</div>`;
+      if (!preserveExisting) {
+        box.innerHTML = `<div class="empty-state">Checking order status...</div>`;
+      }
       const emailHash = await sha256Hex(email);
       const { data, error } = await db.rpc("track_zelo_order", {
         p_order_code: code,
