@@ -113,7 +113,6 @@
     .sum-line { display: flex; justify-content: space-between; margin-bottom: 5px; color: var(--muted); }
     .sum-total { display: flex; justify-content: space-between; font-size: 15px; font-weight: 800; color: var(--navy); border-top: 1px solid var(--border); padding-top: 8px; margin-top: 6px; }
     .checkout-btn { width: 100%; background: var(--emerald); color: #fff; border: none; padding: 15px; border-radius: 14px; font-size: 15px; font-weight: 800; cursor: pointer; }
-    .checkout-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 
     /* Track Order View */
     .panel { padding: 18px; }
@@ -134,7 +133,6 @@
     </div>
   </header>
 
-  <!-- 1. MARKETPLACE HOME -->
   <div id="homeView" class="container view-pane">
     <section class="hero">
       <div class="hero-top">
@@ -161,7 +159,6 @@
     <div class="feed" id="productFeed"></div>
   </div>
 
-  <!-- 2. VENDOR STOREFRONT VIEW -->
   <div id="storeView" class="container view-pane" style="display:none;">
     <div style="padding:14px 18px 0; display:flex; justify-content:space-between; align-items:center;">
       <button class="zone-pill" onclick="switchView('homeView')">← Back to Zelo</button>
@@ -194,7 +191,6 @@
     <div class="grid-2" id="storeGrid"></div>
   </div>
 
-  <!-- 3. PRIVACY-SAFE ORDER TRACKER -->
   <div id="trackView" class="container view-pane" style="display:none;">
     <div class="panel">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
@@ -211,7 +207,7 @@
         <button class="checkout-btn" style="margin-top:12px;" onclick="lookupOrder()">Check Live Status</button>
 
         <div class="privacy-note">
-          🔒 <strong>Privacy-First:</strong> Zelo never stores buyer accounts or raw email directories. Your contact & address details are used strictly for 3rd-party rider dispatch and automatically redacted 24 hours after delivery.
+          🔒 <strong>Privacy-First:</strong> Zelo never stores buyer accounts or raw email directories. Contact & address details are used only for 3rd-party rider dispatch and redacted 24 hours after delivery.
         </div>
       </div>
       <div id="trackResult"></div>
@@ -223,7 +219,6 @@
     <div style="margin-top:6px;">Own a kitchen, pharmacy, or store? <a href="vendor.html">Become a Vendor →</a></div>
   </footer>
 
-  <!-- Floating Cart Pill -->
   <div class="cart-float" id="cartFloat">
     <button class="cart-pill" onclick="openCheckout()">
       <span><span class="cart-badge" id="cCount">0</span> View Zelo Bag</span>
@@ -231,7 +226,6 @@
     </button>
   </div>
 
-  <!-- Guest Cart & Checkout Sheet -->
   <div class="sheet-bg" id="sheetBg" onclick="if(event.target===this) closeCheckout()">
     <div class="sheet">
       <div class="sheet-top">
@@ -282,11 +276,7 @@
         <div class="sum-total"><span>Total to Pay</span><span>₦<span id="payTotal">0</span></span></div>
       </div>
 
-      <div class="privacy-note" style="margin-bottom:12px;">
-        🔒 Ephemeral delivery details: shared only with the vendor & assigned 3rd-party dispatch rider, then automatically purged 24h post-delivery.
-      </div>
-
-      <button id="payBtn" class="checkout-btn" onclick="triggerPaystack()">Pay ₦<span id="btnPayTotal">0</span> with Paystack</button>
+      <button class="checkout-btn" onclick="triggerPaystack()">Pay ₦<span id="btnPayTotal">0</span> with Paystack</button>
     </div>
   </div>
 
@@ -350,17 +340,21 @@
 
     async function loadMarketplace() {
       if (!db) {
-        document.getElementById("vendorCarousel").innerHTML = `<div class="empty-state">Add your Supabase URL & Key in <code>config.js</code> to load live stores.</div>`;
+        document.getElementById("vendorCarousel").innerHTML = `<div class="empty-state">Add your Supabase URL &amp; Key in <code>config.js</code> to load live stores.</div>`;
         return;
       }
 
       const [vRes, pRes] = await Promise.all([
-        db.from("vendors").select("*").eq("is_active", true).order("created_at", { ascending: false }),
-        db.from("products").select("*, vendors(id, name, slug, delivery_fee, is_active)").eq("in_stock", true).order("created_at", { ascending: false })
+        db.from("vendors").select("*").order("created_at", { ascending: false }),
+        db.from("products").select("*").order("created_at", { ascending: false })
       ]);
 
-      vendors = vRes.data || [];
-      products = (pRes.data || []).filter(p => p.vendors && p.vendors.is_active);
+      vendors = (vRes.data || []).filter(v => v.is_active !== false);
+      const vendorMap = Object.fromEntries(vendors.map(v => [v.id, v]));
+
+      products = (pRes.data || [])
+        .filter(p => p.in_stock !== false && vendorMap[p.vendor_id])
+        .map(p => ({ ...p, vendors: vendorMap[p.vendor_id] }));
 
       renderVendors();
       renderFeed();
@@ -463,7 +457,6 @@
       alert("Storefront link copied:\n" + url);
     }
 
-    // --- BAG MANAGEMENT ---
     function addItem(id, instantBuy) {
       const item = products.find(p => p.id === id);
       if (!item) return;
@@ -546,7 +539,6 @@
     }
     function closeCheckout() { document.getElementById("sheetBg").style.display = "none"; }
 
-    // --- PAYSTACK TEST CHECKOUT + PRIVACY-SAFE RPC ---
     async function triggerPaystack() {
       if (!db) return alert("Supabase not configured in config.js");
       if (cart.length === 0) return alert("Your bag is empty.");
@@ -592,7 +584,6 @@
           return;
         }
 
-        // Clear sensitive form fields & bag from browser memory
         cart = [];
         saveBag();
         syncCart();
@@ -628,7 +619,6 @@
       }
     }
 
-    // --- SINGLE-ORDER LOOKUP (REQUIRES BOTH ORDER CODE + EMAIL) ---
     async function lookupOrder() {
       if (!db) return;
       const code = document.getElementById("trackCode").value.trim();
