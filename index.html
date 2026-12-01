@@ -306,6 +306,24 @@
       </div>
 
       <button class="checkout-btn" onclick="triggerPaystack()">Pay ₦<span id="btnPayTotal">0</span> Once with Paystack</button>
+
+      <label class="form-lbl">Exact Street, Hostel, or Landmark *</label>
+      <input type="text" id="addrField" class="field" placeholder="e.g. Block B, Room 14, Satellite Hostel">
+
+      <label class="form-lbl">Rider Note (Optional)</label>
+      <input type="text" id="noteField" class="field" placeholder="e.g. Call when at the main gate">
+
+      <div class="summary-box">
+        <div class="sum-line"><span>Items Subtotal</span><span>₦<span id="subTotal">0</span></span></div>
+        <div class="sum-line"><span>Delivery Fee (Upfront)</span><span id="delFeeText">₦0</span></div>
+        <div class="sum-line"><span>Platform Service Fee</span><span id="platFeeText">₦0</span></div>
+        <div class="sum-total"><span>Total Paid Online</span><span>₦<span id="payTotal">0</span></span></div>
+        <div style="font-size:12px;color:var(--muted);margin-top:6px;">
+          Single Paystack payment today: <strong>₦<span id="onlinePayText">0</span></strong> · Rider payout: <strong><span id="podFeeText">Nothing to pay the rider on delivery</span></strong>
+        </div>
+      </div>
+
+      <button class="checkout-btn" onclick="triggerPaystack()">Pay ₦<span id="btnPayTotal">0</span> Once with Paystack</button>
   </div>
 
   <script>
@@ -513,24 +531,6 @@
       syncCart();
       if (instantBuy) openCheckout();
     }
-
-    function updateQty(id, delta) {
-      const idx = cart.findIndex(c => c.id === id);
-      if (idx === -1) return;
-      cart[idx].qty += delta;
-      if (cart[idx].qty <= 0) cart.splice(idx, 1);
-      saveBag();
-      syncCart();
-      if (cart.length === 0) closeCheckout();
-    }
-
-    function clearCart() {
-      cart = [];
-      saveBag();
-      syncCart();
-      closeCheckout();
-    }
-
       const PLATFORM_FEE_NAIRA = 300;
 
       function getCourierQuote() {
@@ -598,11 +598,52 @@
         document.getElementById("onlinePayText").textContent = grandTotal.toLocaleString();
         document.getElementById("podFeeText").textContent = "Nothing to pay the rider on delivery";
         document.getElementById("btnPayTotal").textContent = grandTotal.toLocaleString();
+          "Iworoko": 1500,
+          "Ado Ekiti • EKSU Axis": 1500,
+          "Ado Ekiti • Awedele": 1500,
+          "Ado Ekiti • Ikere Road": 1500,
+          "Ado Ekiti • ABUAD Axis": 1800
+        };
+        const tierConfig = {
+          standard: { name: "Standard Bike Dispatch", add: 0 },
+          express: { name: "Express Rider", add: 400 },
+          bulk: { name: "Bulk / Heavy Parcel Rider", add: 700 }
+        };
+        let baseZoneFee = Object.prototype.hasOwnProperty.call(zoneRates, zone) ? zoneRates[zone] : 1000;
+        if (vendorZone && vendorZone.trim().toLowerCase() === zone.trim().toLowerCase()) {
+          baseZoneFee = Math.max(600, baseZoneFee - 200);
+        }
+        const tInfo = tierConfig[tier] || tierConfig.standard;
+        const totalDispatchFee = Math.max(600, baseZoneFee + tInfo.add);
+        return { fee: totalDispatchFee, courierName: `${tInfo.name} (${zone})` };
+      }
+
+      function syncCart() {
+        const qty = cart.reduce((s, i) => s + i.qty, 0);
+        const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
+        const quote = getCourierQuote();
+        const fee = qty > 0 ? quote.fee : 0;
+        const platFee = qty > 0 ? PLATFORM_FEE_NAIRA : 0;
+        const grandTotal = sub + fee + platFee;
+
+        document.getElementById("cartFloat").style.display = qty > 0 ? "block" : "none";
+        document.getElementById("cCount").textContent = qty;
+        document.getElementById("cTotal").textContent = grandTotal.toLocaleString();
+        document.getElementById("checkoutVendorLabel").textContent = cart.length > 0 ? `Store: ${cart[0].vendor_name}` : "";
+
+        document.getElementById("subTotal").textContent = sub.toLocaleString();
+        document.getElementById("delFeeText").textContent = `₦${fee.toLocaleString()}`;
+        document.getElementById("platFeeText").textContent = `₦${platFee.toLocaleString()}`;
+        document.getElementById("payTotal").textContent = grandTotal.toLocaleString();
+        document.getElementById("onlinePayText").textContent = grandTotal.toLocaleString();
+        document.getElementById("podFeeText").textContent = "Nothing to pay the rider on delivery";
+        document.getElementById("btnPayTotal").textContent = grandTotal.toLocaleString();
       document.getElementById("sheetItems").innerHTML = cart.map(i => `
         <div class="cart-item-row">
           <div style="flex:1; min-width:0;">
-            <div style="font-size:14px; font-weight:700;">${i.name}</div>
-            <div style="font-size:12px; color:var(--muted);">₦${(i.price * i.qty).toLocaleString()}</div>
+        const platFee = PLATFORM_FEE_NAIRA;
+        const totalNaira = sub + fee + platFee;
+        const onlinePayNaira = totalNaira;
           </div>
           <div class="qty-box">
             <button onclick="updateQty('${i.id}', -1)">−</button>
@@ -624,7 +665,7 @@
       if (!db) return alert("Supabase not configured in config.js");
       if (cart.length === 0) return alert("Your bag is empty.");
 
-      const name = document.getElementById("custName").value.trim();
+            p_delivery_fee_paid_on_delivery: false,
       const phone = document.getElementById("custPhone").value.trim();
       const email = document.getElementById("custEmail").value.trim();
       const zone = document.getElementById("custZone").value;
@@ -653,18 +694,18 @@
         const { error } = await db.rpc("create_zelo_order", {
           p_order_code: orderCode,
           p_vendor_id: vendorId,
-          p_buyer_email_hash: emailHash,
-          p_buyer_name: name,
-          p_buyer_phone: phone,
-          p_delivery_zone: zone,
-          p_delivery_address: addr,
-          p_delivery_note: note,
-          p_items: orderItems,
-          p_subtotal: sub,
-          p_delivery_fee: fee,
-          p_total_amount: totalNaira,
-          p_paystack_ref: paystackRef,
-          p_delivery_code: deliveryCode,
+                  <span class="status-badge">Paid Upfront</span>
+                </div>
+                <div style="font-size:13px;margin-bottom:8px;">
+                  ${orderItems.map(i => `${i.qty}× ${i.name}`).join(", ")}
+                </div>
+                <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
+                  <div>📍 Zone: <strong>${zone}</strong> · 🛵 Courier: <strong>${courierName}</strong></div>
+                  <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${deliveryCode}</span> (Share with rider upon arrival)</div>
+                  <div style="margin-top:6px;">Items: <strong>₦${Number(sub).toLocaleString()}</strong> · Dispatch: <strong>₦${Number(fee).toLocaleString()}</strong> · Platform Fee: <strong>₦${Number(platFee).toLocaleString()}</strong></div>
+                  <div>Rider Payment: <strong>Nothing to pay the rider on delivery</strong></div>
+                  <div style="margin-top:4px;font-weight:800;">Total Paid Online: ₦${Number(totalNaira).toLocaleString()}</div>
+                </div>
             p_delivery_fee_paid_on_delivery: false,
           p_courier_name: courierName
         });
