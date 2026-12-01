@@ -642,9 +642,32 @@
         document.getElementById("noteField").value = "";
         closeCheckout();
 
+        const sheetEl = document.getElementById("sheetBg");
+        if (sheetEl) sheetEl.style.display = "none";
         document.getElementById("trackCode").value = orderCode;
         document.getElementById("trackEmail").value = email;
         switchView("trackView");
+        const trackBox = document.getElementById("trackResult");
+        if (trackBox) {
+          trackBox.innerHTML = `
+            <div class="card-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <strong>${orderCode} • ${vendorName}</strong>
+                <span class="status-badge">Paid Online (Items)</span>
+              </div>
+              <div style="font-size:13px;margin-bottom:8px;">
+                ${orderItems.map(i => `${i.qty}× ${i.name}`).join(", ")}
+              </div>
+              <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
+                <div>📍 Zone: <strong>${zone}</strong> · 🛵 Courier: <strong>${courierName}</strong></div>
+                <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${deliveryCode}</span> (Share with rider upon arrival)</div>
+                <div style="margin-top:6px;">Items Paid Online: <strong>₦${Number(sub).toLocaleString()}</strong></div>
+                <div>Dispatch Fee: <strong>${Number(fee) === 0 ? "Free" : "₦" + Number(fee).toLocaleString() + " (Pay Rider on Delivery)"}</strong></div>
+                <div style="margin-top:4px;font-weight:800;">Order Total: ₦${Number(totalNaira).toLocaleString()}</div>
+              </div>
+            </div>
+          `;
+        }
         await lookupOrder();
       };
 
