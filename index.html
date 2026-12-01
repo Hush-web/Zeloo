@@ -256,12 +256,19 @@
       </div>
 
       <label class="form-lbl">Delivery Zone *</label>
-      <select id="custZone" class="field">
+      <select id="custZone" class="field" onchange="syncCart()">
         <option value="Ado Ekiti • Campus">Ado Ekiti • Campus</option>
         <option value="Ado Ekiti • GRA">Ado Ekiti • GRA</option>
         <option value="Ado Ekiti • Basiri">Ado Ekiti • Basiri</option>
         <option value="Ado Ekiti • Ajilosun">Ado Ekiti • Ajilosun</option>
         <option value="Iworoko">Iworoko</option>
+      </select>
+
+      <label class="form-lbl">3rd-Party Courier Service (Pay Rider on Delivery) *</label>
+      <select id="courierTier" class="field" onchange="syncCart()">
+        <option value="standard">Standard Bike Dispatch (Balanced Rate)</option>
+        <option value="express">Express Rider (Priority Pickup)</option>
+        <option value="bulk">Bulk / Heavy Parcel Rider</option>
       </select>
 
       <label class="form-lbl">Exact Street, Hostel, or Landmark *</label>
@@ -506,10 +513,36 @@
       closeCheckout();
     }
 
+    function getCourierQuote() {
+      const zoneEl = document.getElementById("custZone");
+      const tierEl = document.getElementById("courierTier");
+      const zone = zoneEl ? zoneEl.value : document.getElementById("zoneText").textContent;
+      const tier = tierEl ? tierEl.value : "standard";
+      const baseFee = cart.length > 0 ? Number(cart[0].delivery_fee || 500) : 500;
+      const zoneAdd = {
+        "Ado Ekiti • Campus": 0,
+        "Ado Ekiti • GRA": 200,
+        "Ado Ekiti • Basiri": 300,
+        "Ado Ekiti • Ajilosun": 300,
+        "Iworoko": 500
+      };
+      const tierConfig = {
+        standard: { name: "Standard Bike Dispatch", add: 0 },
+        express: { name: "Express Rider", add: 400 },
+        bulk: { name: "Bulk / Heavy Parcel Rider", add: 700 }
+      };
+      const zDelta = Object.prototype.hasOwnProperty.call(zoneAdd, zone) ? zoneAdd[zone] : 200;
+      const tInfo = tierConfig[tier] || tierConfig.standard;
+      const rawFee = Math.max(0, baseFee + zDelta + tInfo.add);
+      const roundedFee = rawFee === 0 ? 0 : Math.round(rawFee / 50) * 50;
+      return { fee: roundedFee, courierName: `${tInfo.name} (${zone})` };
+    }
+
     function syncCart() {
       const qty = cart.reduce((s, i) => s + i.qty, 0);
       const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
-      const fee = cart.length > 0 ? Number(cart[0].delivery_fee) : 0;
+      const quote = getCourierQuote();
+      const fee = cart.length > 0 ? quote.fee : 0;
       const grandTotal = sub + fee;
 
       document.getElementById("cartFloat").style.display = qty > 0 ? "block" : "none";
@@ -565,7 +598,9 @@
       const vendorId = cart[0].vendor_id;
       const vendorName = cart[0].vendor_name;
       const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
-      const fee = Number(cart[0].delivery_fee);
+      const quote = getCourierQuote();
+      const fee = quote.fee;
+      const courierName = quote.courierName;
       const totalNaira = sub + fee;
       const onlinePayNaira = sub;
       const orderCode = "ZLO-" + Math.floor(1000 + Math.random() * 9000);
@@ -589,7 +624,8 @@
           p_total_amount: totalNaira,
           p_paystack_ref: paystackRef,
           p_delivery_code: deliveryCode,
-          p_delivery_fee_paid_on_delivery: true
+          p_delivery_fee_paid_on_delivery: true,
+          p_courier_name: courierName
         });
 
         if (error) {
@@ -688,7 +724,7 @@
             ${(o.items || []).map(i => `${i.qty}× ${i.name}`).join(", ")}
           </div>
           <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
-            <div>📍 Zone: <strong>${o.delivery_zone}</strong></div>
+            <div>📍 Zone: <strong>${o.delivery_zone}</strong>${o.courier_name ? ` · 🛵 Courier: <strong>${o.courier_name}</strong>` : ""}</div>
             ${o.rider_info ? `<div style="margin-top:4px;color:var(--emerald);">🛵 <strong>3rd-Party Dispatch:</strong> ${o.rider_info}</div>` : ""}
             ${o.delivery_code ? `<div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${o.delivery_code}</span> ${o.delivery_code_verified ? "(Verified)" : "(Share with rider upon arrival)"}</div>` : ""}
             <div style="margin-top:6px;">Items Paid Online: <strong>₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()}</strong></div>
