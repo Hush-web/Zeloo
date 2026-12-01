@@ -523,6 +523,15 @@
       syncCart();
       if (instantBuy) openCheckout();
     }
+      function updateQty(id, delta) {
+        const idx = cart.findIndex(c => String(c.id) === String(id));
+        if (idx === -1) return;
+        cart[idx].qty += Number(delta);
+        if (cart[idx].qty <= 0) cart.splice(idx, 1);
+        saveBag();
+        syncCart();
+        if (cart.length === 0) closeCheckout();
+      }
       const PLATFORM_FEE_NAIRA = 300;
 
       function getCourierQuote() {
@@ -593,6 +602,8 @@
       document.getElementById("sheetItems").innerHTML = cart.map(i => `
         <div class="cart-item-row">
           <div style="flex:1; min-width:0;">
+            <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${i.name}</div>
+            <div style="font-size:12px;color:var(--muted);">₦${Number(i.price * i.qty).toLocaleString()}</div>
           </div>
           <div class="qty-box">
             <button onclick="updateQty('${i.id}', -1)">−</button>
