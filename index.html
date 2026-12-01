@@ -255,39 +255,57 @@
         </div>
       </div>
 
-      <label class="form-lbl">Delivery Zone *</label>
+      <label class="form-lbl">Delivery Zone (Ado-Ekiti) *</label>
       <select id="custZone" class="field" onchange="syncCart()">
         <option value="Ado Ekiti • Campus">Ado Ekiti • Campus</option>
-        <option value="Ado Ekiti • GRA">Ado Ekiti • GRA</option>
-        <option value="Ado Ekiti • Basiri">Ado Ekiti • Basiri</option>
+        <option value="Ado Ekiti • Okesa">Ado Ekiti • Okesa</option>
+        <option value="Ado Ekiti • Fajuyi">Ado Ekiti • Fajuyi</option>
         <option value="Ado Ekiti • Ajilosun">Ado Ekiti • Ajilosun</option>
+        <option value="Ado Ekiti • Old Garage">Ado Ekiti • Old Garage</option>
+        <option value="Ado Ekiti • Odo-Ado">Ado Ekiti • Odo-Ado</option>
+        <option value="Ado Ekiti • Adebayo">Ado Ekiti • Adebayo</option>
+        <option value="Ado Ekiti • Basiri">Ado Ekiti • Basiri</option>
+        <option value="Ado Ekiti • GRA">Ado Ekiti • GRA</option>
+        <option value="Ado Ekiti • Housing Estate">Ado Ekiti • Housing Estate</option>
+        <option value="Ado Ekiti • Oke-Ila">Ado Ekiti • Oke-Ila</option>
+        <option value="Ado Ekiti • Dallimore">Ado Ekiti • Dallimore</option>
+        <option value="Ado Ekiti • Nova Road">Ado Ekiti • Nova Road</option>
+        <option value="Ado Ekiti • Ajebamidele">Ado Ekiti • Ajebamidele</option>
+        <option value="Ado Ekiti • Ureje">Ado Ekiti • Ureje</option>
+        <option value="Ado Ekiti • Poly Road">Ado Ekiti • Poly Road</option>
+        <option value="Ado Ekiti • Omisanjana">Ado Ekiti • Omisanjana</option>
+        <option value="Ado Ekiti • Ilokun">Ado Ekiti • Ilokun</option>
         <option value="Iworoko">Iworoko</option>
+        <option value="Ado Ekiti • EKSU Axis">Ado Ekiti • EKSU Axis</option>
+        <option value="Ado Ekiti • Awedele">Ado Ekiti • Awedele</option>
+        <option value="Ado Ekiti • Ikere Road">Ado Ekiti • Ikere Road</option>
+        <option value="Ado Ekiti • ABUAD Axis">Ado Ekiti • ABUAD Axis</option>
       </select>
 
-      <label class="form-lbl">3rd-Party Courier Service (Pay Rider on Delivery) *</label>
+      <label class="form-lbl">Delivery Speed *</label>
       <select id="courierTier" class="field" onchange="syncCart()">
-        <option value="standard">Standard Bike Dispatch (Balanced Rate)</option>
-        <option value="express">Express Rider (Priority Pickup)</option>
-        <option value="bulk">Bulk / Heavy Parcel Rider</option>
+        <option value="standard">Standard Bike Dispatch</option>
+        <option value="express">Express Rider (+₦400)</option>
+        <option value="bulk">Bulk / Heavy Parcel (+₦700)</option>
       </select>
 
       <label class="form-lbl">Exact Street, Hostel, or Landmark *</label>
       <input type="text" id="addrField" class="field" placeholder="e.g. Block B, Room 14, Satellite Hostel">
 
-      <label class="form-lbl">3rd-Party Rider Note (Optional)</label>
-      <input type="text" id="noteField" class="field" placeholder="e.g. Call when at the yellow gate">
+      <label class="form-lbl">Rider Note (Optional)</label>
+      <input type="text" id="noteField" class="field" placeholder="e.g. Call when at the main gate">
 
       <div class="summary-box">
-        <div class="sum-line"><span>Items Subtotal (Pay Online)</span><span>₦<span id="subTotal">0</span></span></div>
-        <div class="sum-line"><span>3rd-Party Dispatch Fee (Pay Rider on Delivery)</span><span id="delFeeText">₦500</span></div>
-        <div class="sum-total"><span>Order Total (Items Online + Rider on Delivery)</span><span>₦<span id="payTotal">0</span></span></div>
+        <div class="sum-line"><span>Items Subtotal</span><span>₦<span id="subTotal">0</span></span></div>
+        <div class="sum-line"><span>Delivery Fee (Upfront)</span><span id="delFeeText">₦0</span></div>
+        <div class="sum-line"><span>Platform Service Fee</span><span id="platFeeText">₦0</span></div>
+        <div class="sum-total"><span>Total Paid Online</span><span>₦<span id="payTotal">0</span></span></div>
         <div style="font-size:12px;color:var(--muted);margin-top:6px;">
-          Online via Paystack today: <strong>₦<span id="onlinePayText">0</span></strong> · Pay rider upon arrival: <strong><span id="podFeeText">₦0</span></strong>
+          Single Paystack payment today: <strong>₦<span id="onlinePayText">0</span></strong> · Rider payout: <strong><span id="podFeeText">Nothing to pay the rider on delivery</span></strong>
         </div>
       </div>
 
-      <button class="checkout-btn" onclick="triggerPaystack()">Pay ₦<span id="btnPayTotal">0</span> Online with Paystack</button>
-    </div>
+      <button class="checkout-btn" onclick="triggerPaystack()">Pay ₦<span id="btnPayTotal">0</span> Once with Paystack</button>
   </div>
 
   <script>
@@ -513,51 +531,73 @@
       closeCheckout();
     }
 
-    function getCourierQuote() {
-      const zoneEl = document.getElementById("custZone");
-      const tierEl = document.getElementById("courierTier");
-      const zone = zoneEl ? zoneEl.value : document.getElementById("zoneText").textContent;
-      const tier = tierEl ? tierEl.value : "standard";
-      const baseFee = cart.length > 0 ? Number(cart[0].delivery_fee || 500) : 500;
-      const zoneAdd = {
-        "Ado Ekiti • Campus": 0,
-        "Ado Ekiti • GRA": 200,
-        "Ado Ekiti • Basiri": 300,
-        "Ado Ekiti • Ajilosun": 300,
-        "Iworoko": 500
-      };
-      const tierConfig = {
-        standard: { name: "Standard Bike Dispatch", add: 0 },
-        express: { name: "Express Rider", add: 400 },
-        bulk: { name: "Bulk / Heavy Parcel Rider", add: 700 }
-      };
-      const zDelta = Object.prototype.hasOwnProperty.call(zoneAdd, zone) ? zoneAdd[zone] : 200;
-      const tInfo = tierConfig[tier] || tierConfig.standard;
-      const rawFee = Math.max(0, baseFee + zDelta + tInfo.add);
-      const roundedFee = rawFee === 0 ? 0 : Math.round(rawFee / 50) * 50;
-      return { fee: roundedFee, courierName: `${tInfo.name} (${zone})` };
-    }
+      const PLATFORM_FEE_NAIRA = 300;
 
-    function syncCart() {
-      const qty = cart.reduce((s, i) => s + i.qty, 0);
-      const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
-      const quote = getCourierQuote();
-      const fee = cart.length > 0 ? quote.fee : 0;
-      const grandTotal = sub + fee;
+      function getCourierQuote() {
+        const zoneEl = document.getElementById("custZone");
+        const tierEl = document.getElementById("courierTier");
+        const zone = zoneEl ? zoneEl.value : document.getElementById("zoneText").textContent;
+        const tier = tierEl ? tierEl.value : "standard";
+        const vendorZone = cart.length > 0 ? String(cart[0].zone || "") : "";
+        const zoneRates = {
+          "Ado Ekiti • Campus": 800,
+          "Ado Ekiti • Okesa": 800,
+          "Ado Ekiti • Fajuyi": 800,
+          "Ado Ekiti • Ajilosun": 800,
+          "Ado Ekiti • Old Garage": 800,
+          "Ado Ekiti • Odo-Ado": 800,
+          "Ado Ekiti • Adebayo": 1000,
+          "Ado Ekiti • Basiri": 1000,
+          "Ado Ekiti • GRA": 1000,
+          "Ado Ekiti • Housing Estate": 1000,
+          "Ado Ekiti • Oke-Ila": 1000,
+          "Ado Ekiti • Dallimore": 1000,
+          "Ado Ekiti • Nova Road": 1000,
+          "Ado Ekiti • Ajebamidele": 1200,
+          "Ado Ekiti • Ureje": 1200,
+          "Ado Ekiti • Poly Road": 1200,
+          "Ado Ekiti • Omisanjana": 1200,
+          "Ado Ekiti • Ilokun": 1200,
+          "Iworoko": 1500,
+          "Ado Ekiti • EKSU Axis": 1500,
+          "Ado Ekiti • Awedele": 1500,
+          "Ado Ekiti • Ikere Road": 1500,
+          "Ado Ekiti • ABUAD Axis": 1800
+        };
+        const tierConfig = {
+          standard: { name: "Standard Bike Dispatch", add: 0 },
+          express: { name: "Express Rider", add: 400 },
+          bulk: { name: "Bulk / Heavy Parcel Rider", add: 700 }
+        };
+        let baseZoneFee = Object.prototype.hasOwnProperty.call(zoneRates, zone) ? zoneRates[zone] : 1000;
+        if (vendorZone && vendorZone.trim().toLowerCase() === zone.trim().toLowerCase()) {
+          baseZoneFee = Math.max(600, baseZoneFee - 200);
+        }
+        const tInfo = tierConfig[tier] || tierConfig.standard;
+        const totalDispatchFee = Math.max(600, baseZoneFee + tInfo.add);
+        return { fee: totalDispatchFee, courierName: `${tInfo.name} (${zone})` };
+      }
 
-      document.getElementById("cartFloat").style.display = qty > 0 ? "block" : "none";
-      document.getElementById("cCount").textContent = qty;
-      document.getElementById("cTotal").textContent = grandTotal.toLocaleString();
-      document.getElementById("checkoutVendorLabel").textContent = cart.length > 0 ? `Store: ${cart[0].vendor_name}` : "";
+      function syncCart() {
+        const qty = cart.reduce((s, i) => s + i.qty, 0);
+        const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
+        const quote = getCourierQuote();
+        const fee = qty > 0 ? quote.fee : 0;
+        const platFee = qty > 0 ? PLATFORM_FEE_NAIRA : 0;
+        const grandTotal = sub + fee + platFee;
 
-      const podText = fee === 0 ? "Free" : `₦${fee.toLocaleString()} (On Delivery)`;
-      document.getElementById("subTotal").textContent = sub.toLocaleString();
-      document.getElementById("delFeeText").textContent = podText;
-      document.getElementById("payTotal").textContent = grandTotal.toLocaleString();
-      document.getElementById("onlinePayText").textContent = sub.toLocaleString();
-      document.getElementById("podFeeText").textContent = fee === 0 ? "Free" : `₦${fee.toLocaleString()}`;
-      document.getElementById("btnPayTotal").textContent = sub.toLocaleString();
+        document.getElementById("cartFloat").style.display = qty > 0 ? "block" : "none";
+        document.getElementById("cCount").textContent = qty;
+        document.getElementById("cTotal").textContent = grandTotal.toLocaleString();
+        document.getElementById("checkoutVendorLabel").textContent = cart.length > 0 ? `Store: ${cart[0].vendor_name}` : "";
 
+        document.getElementById("subTotal").textContent = sub.toLocaleString();
+        document.getElementById("delFeeText").textContent = `₦${fee.toLocaleString()}`;
+        document.getElementById("platFeeText").textContent = `₦${platFee.toLocaleString()}`;
+        document.getElementById("payTotal").textContent = grandTotal.toLocaleString();
+        document.getElementById("onlinePayText").textContent = grandTotal.toLocaleString();
+        document.getElementById("podFeeText").textContent = "Nothing to pay the rider on delivery";
+        document.getElementById("btnPayTotal").textContent = grandTotal.toLocaleString();
       document.getElementById("sheetItems").innerHTML = cart.map(i => `
         <div class="cart-item-row">
           <div style="flex:1; min-width:0;">
@@ -601,8 +641,9 @@
       const quote = getCourierQuote();
       const fee = quote.fee;
       const courierName = quote.courierName;
-      const totalNaira = sub + fee;
-      const onlinePayNaira = sub;
+        const platFee = PLATFORM_FEE_NAIRA;
+        const totalNaira = sub + fee + platFee;
+        const onlinePayNaira = totalNaira;
       const orderCode = "ZLO-" + Math.floor(1000 + Math.random() * 9000);
       const deliveryCode = String(Math.floor(1000 + Math.random() * 9000));
       const emailHash = await sha256Hex(email);
@@ -624,7 +665,7 @@
           p_total_amount: totalNaira,
           p_paystack_ref: paystackRef,
           p_delivery_code: deliveryCode,
-          p_delivery_fee_paid_on_delivery: true,
+            p_delivery_fee_paid_on_delivery: false,
           p_courier_name: courierName
         });
 
@@ -653,18 +694,18 @@
             <div class="card-box">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
                 <strong>${orderCode} • ${vendorName}</strong>
-                <span class="status-badge">Paid Online (Items)</span>
-              </div>
-              <div style="font-size:13px;margin-bottom:8px;">
-                ${orderItems.map(i => `${i.qty}× ${i.name}`).join(", ")}
-              </div>
-              <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
-                <div>📍 Zone: <strong>${zone}</strong> · 🛵 Courier: <strong>${courierName}</strong></div>
-                <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${deliveryCode}</span> (Share with rider upon arrival)</div>
-                <div style="margin-top:6px;">Items Paid Online: <strong>₦${Number(sub).toLocaleString()}</strong></div>
-                <div>Dispatch Fee: <strong>${Number(fee) === 0 ? "Free" : "₦" + Number(fee).toLocaleString() + " (Pay Rider on Delivery)"}</strong></div>
-                <div style="margin-top:4px;font-weight:800;">Order Total: ₦${Number(totalNaira).toLocaleString()}</div>
-              </div>
+                  <span class="status-badge">Paid Upfront</span>
+                </div>
+                <div style="font-size:13px;margin-bottom:8px;">
+                  ${orderItems.map(i => `${i.qty}× ${i.name}`).join(", ")}
+                </div>
+                <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
+                  <div>📍 Zone: <strong>${zone}</strong> · 🛵 Courier: <strong>${courierName}</strong></div>
+                  <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${deliveryCode}</span> (Share with rider upon arrival)</div>
+                  <div style="margin-top:6px;">Items: <strong>₦${Number(sub).toLocaleString()}</strong> · Dispatch: <strong>₦${Number(fee).toLocaleString()}</strong> · Platform Fee: <strong>₦${Number(platFee).toLocaleString()}</strong></div>
+                  <div>Rider Payment: <strong>Nothing to pay the rider on delivery</strong></div>
+                  <div style="margin-top:4px;font-weight:800;">Total Paid Online: ₦${Number(totalNaira).toLocaleString()}</div>
+                </div>
             </div>
           `;
         }
