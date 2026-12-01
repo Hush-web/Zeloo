@@ -456,7 +456,7 @@
       pane.innerHTML = myOrders.map(o => `
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <strong>${o.order_code} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} + Rider ₦${Number(o.delivery_fee ?? 0).toLocaleString()} ${o.delivery_fee_paid_on_delivery !== false ? "(POD)" : ""}</strong>
+            <strong>${o.order_code} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Payout ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Paid Upfront)</strong>
             <span class="badge">${o.dispatch_status.replaceAll("_", " ")}</span>
           </div>
           ${(o.delivery_code || o.courier_name) ? `<div style="font-size:12px;margin-bottom:6px;">${o.courier_name ? `🛵 Courier: <strong>${o.courier_name}</strong> · ` : ""}${o.delivery_code ? `🔑 Code: <strong>${o.delivery_code}</strong> ${o.delivery_code_verified ? "✅ Verified" : "⏳ Pending"}` : ""}</div>` : ""}

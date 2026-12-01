@@ -256,7 +256,7 @@
       </div>
 
       <label class="form-lbl">Delivery Zone (Ado-Ekiti) *</label>
-      <select id="custZone" class="field" onchange="syncCart()">
+      <select id="custZone" class="field" onchange="syncZoneFromCheckout()">
         <option value="Ado Ekiti • Campus">Ado Ekiti • Campus</option>
         <option value="Ado Ekiti • Okesa">Ado Ekiti • Okesa</option>
         <option value="Ado Ekiti • Fajuyi">Ado Ekiti • Fajuyi</option>
@@ -283,7 +283,7 @@
       </select>
 
       <label class="form-lbl">Delivery Speed *</label>
-      <select id="courierTier" class="field" onchange="syncCart()">
+      <select id="courierTier" class="field" onchange="syncZoneFromCheckout()">
         <option value="standard">Standard Bike Dispatch</option>
         <option value="express">Express Rider (+₦400)</option>
         <option value="bulk">Bulk / Heavy Parcel (+₦700)</option>
@@ -301,9 +301,7 @@
         <div class="sum-line"><span>Platform Service Fee</span><span id="platFeeText">₦0</span></div>
         <div class="sum-total"><span>Total Paid Online</span><span>₦<span id="payTotal">0</span></span></div>
         <div style="font-size:12px;color:var(--muted);margin-top:6px;">
-          Single Paystack payment today: <strong>₦<span id="onlinePayText">0</span></strong> · Rider payout: <strong><span id="podFeeText">Nothing to pay the rider on delivery</span></strong>
-        </div>
-      </div>
+        <div style="font-size:12px;color:var(--muted);margin-top:6px;">Includes rider dispatch — nothing to pay on delivery<span id="onlinePayText" style="display:none;">0</span><span id="podFeeText" style="display:none;"></span></div>
 
       <button class="checkout-btn" onclick="triggerPaystack()">Pay ₦<span id="btnPayTotal">0</span> Once with Paystack</button>
 
@@ -332,7 +330,7 @@
       ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY)
       : null;
 
-    const zones = ["Ado Ekiti • Campus", "Ado Ekiti • GRA", "Ado Ekiti • Basiri", "Ado Ekiti • Ajilosun", "Iworoko"];
+    const zones = ["Ado Ekiti • Campus", "Ado Ekiti • Okesa", "Ado Ekiti • Fajuyi", "Ado Ekiti • Ajilosun", "Ado Ekiti • Old Garage", "Ado Ekiti • Odo-Ado", "Ado Ekiti • Adebayo", "Ado Ekiti • Basiri", "Ado Ekiti • GRA", "Ado Ekiti • Housing Estate", "Ado Ekiti • Oke-Ila", "Ado Ekiti • Dallimore", "Ado Ekiti • Nova Road", "Ado Ekiti • Ajebamidele", "Ado Ekiti • Ureje", "Ado Ekiti • Poly Road", "Ado Ekiti • Omisanjana", "Ado Ekiti • Ilokun", "Iworoko", "Ado Ekiti • EKSU Axis", "Ado Ekiti • Awedele", "Ado Ekiti • Ikere Road", "Ado Ekiti • ABUAD Axis"];
     let zoneIdx = 0;
 
     const cats = [
@@ -372,6 +370,7 @@
       zoneIdx = (zoneIdx + 1) % zones.length;
       document.getElementById("zoneText").textContent = zones[zoneIdx];
       document.getElementById("custZone").value = zones[zoneIdx];
+      syncCart();
     }
 
     function renderPills() {

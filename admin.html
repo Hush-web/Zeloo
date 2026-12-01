@@ -252,7 +252,7 @@
           : `<span class="badge warn">Code: ${o.delivery_code || "----"} (Unverified)</span>`;
 
         const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${o.items_summary || "Items"}. Buyer area: ${o.delivery_area || "Ado-Ekiti"}. Please confirm prep.`;
-        const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || o.delivery_zone || "Ado-Ekiti"}. Dispatch fee (Pay on Delivery): ₦${o.delivery_fee || 0}.`;
+          const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || o.delivery_zone || "Ado-Ekiti"}. Rider payout: ₦${o.delivery_fee || 0} (Paid upfront; nothing to collect from buyer).`;
 
         return `
           <div class="order-item">
@@ -264,9 +264,9 @@
               </div>
             </div>
             <p class="muted" style="margin:8px 0 4px;">
-              Items paid online: <strong>₦${Number(o.subtotal ?? o.items_total ?? o.total_amount ?? 0).toLocaleString()}</strong> ·
+              Items: <strong>₦${Number(o.subtotal ?? o.items_total ?? o.total_amount ?? 0).toLocaleString()}</strong> ·
               Courier: <strong>${o.courier_name || "3rd-Party Rider"}</strong> ·
-              Rider POD fee: <strong>₦${Number(o.delivery_fee ?? 0).toLocaleString()}</strong>
+              Rider payout (prepaid): <strong>₦${Number(o.delivery_fee ?? 0).toLocaleString()}</strong> · Platform fee: <strong>₦300</strong>
             </p>
             <p class="muted" style="margin:0;">
               Zone/Area: ${o.delivery_zone || o.delivery_area || "—"} ·
