@@ -204,7 +204,7 @@
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;")
         .replaceAll("\"", "&quot;")
-        .replaceAll(''', "&#39;");
+        .replaceAll("'", "&#39;");
     }
 
     const cfg = window.ZELO_CONFIG || {};
@@ -344,9 +344,12 @@
           (myVendor?.payout_bank && bankLabel && bankLabel !== myVendor.payout_bank);
         if (workerUrl && !workerUrl.includes("YOUR_SUBDOMAIN") && acctNum.length === 10 && acctName && (!subaccountCode || bankChanged)) {
         try {
-          const subRes = await fetch(`${workerUrl}/api/create-subaccount`, {
+            const { data: sessData } = await db.auth.getSession();
+            const accessToken = sessData?.session?.access_token || "";
+            const subRes = await fetch(`${workerUrl}/api/create-subaccount`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+              "Content-Type": "application/json",
+              ...(accessToken ? { "Authorization": `Bearer ${accessToken}` } : {})
             body: JSON.stringify({
               businessName: acctName || name,
               bankCode,
