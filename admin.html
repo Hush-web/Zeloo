@@ -229,7 +229,7 @@
 
     async function loadAll() {
       const [ordersRes, storesRes] = await Promise.all([
-        sb.from("orders").select("*").order("created_at", { ascending: false }),
+        sb.from("orders").select("id,vendor_id,status,dispatch_status,items_summary,delivery_area,delivery_zone,courier_name,subtotal,items_total,total_amount,delivery_fee,buyer_phone,pii_redacted,delivery_code_verified,created_at").order("created_at", { ascending: false }),
         sb.from("vendors").select("*")
       ]);
 
@@ -257,8 +257,8 @@
         const store = allStores.find(s => String(s.id) === String(o.vendor_id)) || {};
         const orderRef = String(o.id || "").slice(0, 8);
         const codeBadge = o.delivery_code_verified
-          ? `<span class="badge ok">Code Verified (${escapeHtml(o.delivery_code || "----")})</span>`
-          : `<span class="badge warn">Code: ${escapeHtml(o.delivery_code || "----")} (Unverified)</span>`;
+          ? `<span class="badge ok">Delivery code verified</span>`
+          : `<span class="badge warn">Delivery code pending</span>`;
 
         const vendorText = `Zelo Order #${escapeHtml(orderRef)} for ${escapeHtml(store.name || "Store")}: ${escapeHtml(o.items_summary || "Items")}. Buyer area: ${escapeHtml(o.delivery_area || "Ado-Ekiti")}. Please confirm prep.`;
           const riderText = `Zelo Pickup #${escapeHtml(orderRef)} via ${escapeHtml(o.courier_name || "3rd-Party Rider")} at ${escapeHtml(store.name || "Store")} (${escapeHtml(store.address || "Ado-Ekiti")}) -> Dropoff: ${escapeHtml(o.delivery_area || o.delivery_zone || "Ado-Ekiti")}. Rider payout: ₦${Number(o.delivery_fee || 0)} (Paid upfront; nothing to collect from buyer).`;
@@ -289,7 +289,7 @@
                 <button type="button" class="secondary small">WhatsApp Rider Dispatch</button>
               </a>
               ${!o.delivery_code_verified ? `
-                <button type="button" class="small" data-action="verify-deliver" data-order-id="${escapeHtml(o.id)}" data-code="${escapeHtml(o.delivery_code || "")}">
+                <button type="button" class="small" data-action="verify-deliver" data-order-id="${escapeHtml(o.id)}">
                   Verify Code & Mark Delivered
                 </button>
               ` : ""}
@@ -299,27 +299,39 @@
       }).join("");
     }
 
-    window.verifyAndDeliver = async function(orderId, expectedCode) {
+    window.verifyAndDeliver = async function(orderId) {
       const entered = prompt("Enter buyer's 4-digit delivery code to confirm handoff:");
       if (!entered) return;
-      if (expectedCode && entered.trim() !== String(expectedCode).trim()) {
-        alert("Delivery code does not match.");
+
+      const cfg = window.ZELO_CONFIG || {};
+      const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
+      const { data: sessData } = await sb.auth.getSession();
+      const token = sessData?.session?.access_token || "";
+
+      if (!workerUrl || !token) {
+        alert("Cannot verify delivery right now. Please sign in again.");
         return;
       }
 
-      const { error } = await sb
-        .from("orders")
-        .update({
-          status: "delivered",
-          delivery_code_verified: true,
-          delivered_at: new Date().toISOString()
-        })
-        .eq("id", orderId);
-
-      if (error) {
-        alert("Could not update order: " + error.message);
+      try {
+        const res = await fetch(`${workerUrl}/api/verify-delivery`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ orderId, code: entered.trim() })
+        });
+        const result = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          alert(result.error || "Could not verify delivery code.");
+          return;
+        }
+      } catch (err) {
+        alert("Could not verify delivery code: " + err.message);
         return;
       }
+
       await loadAll();
     };
 
@@ -373,7 +385,7 @@
 
     ordersList.addEventListener("click", (event) => {
       const btn = event.target.closest('[data-action="verify-deliver"]');
-      if (btn) verifyAndDeliver(btn.getAttribute("data-order-id"), btn.getAttribute("data-code"));
+      if (btn) verifyAndDeliver(btn.getAttribute("data-order-id"));
     });
 
     storesList.addEventListener("click", (event) => {

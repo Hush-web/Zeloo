@@ -98,6 +98,44 @@ async function requireAuthUser(request, env) {
   return { ok: true, user };
 }
 
+function serviceHeaders(env) {
+  return {
+    apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+    "Content-Type": "application/json"
+  };
+}
+
+async function isAdminUser(env, user) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !user?.id) return false;
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/admin_users?user_id=eq.${encodeURIComponent(user.id)}&select=user_id`,
+    { headers: serviceHeaders(env) }
+  );
+  if (!res.ok) return false;
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+async function tooManyDeliveryAttempts(userId, orderId) {
+  if (typeof caches === "undefined" || !caches.default) return false;
+  try {
+    const key = new Request(
+      `https://zelo-rate-limit.internal/verify-delivery/${encodeURIComponent(userId)}/${encodeURIComponent(orderId)}`
+    );
+    const hit = await caches.default.match(key);
+    const count = hit ? Number(await hit.text()) : 0;
+    if (count >= 8) return true;
+    await caches.default.put(
+      key,
+      new Response(String(count + 1), { headers: { "Cache-Control": "max-age=600" } })
+    );
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function isValidReference(ref) {
   return typeof ref === "string" && /^[A-Za-z0-9_-]{6,120}$/.test(ref.trim());
 }
@@ -276,6 +314,129 @@ export default {
       } catch (err) {
         console.error("create-subaccount error:", err);
         return jsonResponse(request, { error: "Payout service unavailable" }, 502);
+      }
+    }
+
+    // 2b. Buyer order tracking (strips the delivery code before returning)
+    if (url.pathname === "/api/track" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Tracking service misconfigured" }, 500);
+      }
+
+      try {
+        const body = await request.json();
+        const orderCode = typeof body?.orderCode === "string" ? body.orderCode.trim() : "";
+        const email = typeof body?.email === "string" ? body.email.trim() : "";
+
+        if (!orderCode || !email) {
+          return jsonResponse(request, { error: "Order code and email are required" }, 400);
+        }
+        if (!/^[A-Za-z0-9_-]{4,40}$/.test(orderCode)) {
+          return jsonResponse(request, { error: "Invalid order code" }, 400);
+        }
+
+        const emailHash = await sha256Hex(email);
+        const trackRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/track_zelo_order`, {
+          method: "POST",
+          headers: serviceHeaders(env),
+          body: JSON.stringify({ p_order_code: orderCode, p_buyer_email_hash: emailHash })
+        });
+
+        if (!trackRes.ok) {
+          console.error("track_zelo_order failed:", trackRes.status, await trackRes.text());
+          return jsonResponse(request, { error: "Could not load order" }, 502);
+        }
+
+        const rows = await trackRes.json();
+        const sanitized = (Array.isArray(rows) ? rows : []).map((row) => {
+          if (!row || typeof row !== "object") return row;
+          const { delivery_code, ...safe } = row;
+          return safe;
+        });
+
+        return jsonResponse(request, sanitized);
+      } catch (err) {
+        console.error("track error:", err);
+        return jsonResponse(request, { error: "Tracking service unavailable" }, 502);
+      }
+    }
+
+    // 2c. Server-side delivery code verification (vendor owner or admin only)
+    if (url.pathname === "/api/verify-delivery" && request.method === "POST") {
+      const auth = await requireAuthUser(request, env);
+      if (!auth.ok) {
+        return jsonResponse(request, { error: auth.error }, auth.status);
+      }
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Delivery service misconfigured" }, 500);
+      }
+
+      try {
+        const body = await request.json();
+        const orderId = typeof body?.orderId === "string" ? body.orderId.trim() : "";
+        const code = typeof body?.code === "string" ? body.code.trim() : "";
+
+        if (!orderId || !/^\d{4}$/.test(code)) {
+          return jsonResponse(request, { error: "Order id and 4-digit code are required" }, 400);
+        }
+
+        if (await tooManyDeliveryAttempts(auth.user.id, orderId)) {
+          return jsonResponse(request, { error: "Too many attempts. Try again later." }, 429);
+        }
+
+        const orderRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&select=id,vendor_id,delivery_code,delivery_code_verified`,
+          { headers: serviceHeaders(env) }
+        );
+        const orders = orderRes.ok ? await orderRes.json() : [];
+        const order = Array.isArray(orders) ? orders[0] : null;
+        if (!order) {
+          return jsonResponse(request, { error: "Order not found" }, 404);
+        }
+
+        let allowed = await isAdminUser(env, auth.user);
+        if (!allowed) {
+          const vendorRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(order.vendor_id)}&owner_id=eq.${encodeURIComponent(auth.user.id)}&select=id`,
+            { headers: serviceHeaders(env) }
+          );
+          const vendors = vendorRes.ok ? await vendorRes.json() : [];
+          allowed = Array.isArray(vendors) && vendors.length > 0;
+        }
+        if (!allowed) {
+          return jsonResponse(request, { error: "Not allowed to verify this order" }, 403);
+        }
+
+        if (order.delivery_code_verified) {
+          return jsonResponse(request, { ok: true, alreadyVerified: true });
+        }
+        if (String(order.delivery_code || "") !== code) {
+          return jsonResponse(request, { error: "Delivery code does not match" }, 400);
+        }
+
+        const updateRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}`,
+          {
+            method: "PATCH",
+            headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+            body: JSON.stringify({
+              status: "delivered",
+              dispatch_status: "delivered",
+              delivery_code_verified: true,
+              delivered_at: new Date().toISOString()
+            })
+          }
+        );
+
+        if (!updateRes.ok) {
+          console.error("verify-delivery update failed:", updateRes.status, await updateRes.text());
+          return jsonResponse(request, { error: "Could not mark order delivered" }, 500);
+        }
+
+        return jsonResponse(request, { ok: true });
+      } catch (err) {
+        console.error("verify-delivery error:", err);
+        return jsonResponse(request, { error: "Delivery service unavailable" }, 502);
       }
     }
 

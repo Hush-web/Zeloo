@@ -778,13 +778,26 @@
       if (!preserveExisting) {
         box.innerHTML = `<div class="empty-state">Checking order status...</div>`;
       }
-      const emailHash = await sha256Hex(email);
-      const { data, error } = await db.rpc("track_zelo_order", {
-        p_order_code: code,
-        p_buyer_email_hash: emailHash
-      });
+      const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
+      if (!workerUrl) {
+        box.innerHTML = `<div class="card-box" style="text-align:center;color:var(--red);font-size:13px;">Tracking is unavailable right now.</div>`;
+        return;
+      }
 
-      if (error || !data || data.length === 0) {
+      let data = [];
+      try {
+        const res = await fetch(`${workerUrl}/api/track`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderCode: code, email })
+        });
+        data = await res.json().catch(() => []);
+        if (!res.ok || !Array.isArray(data)) data = [];
+      } catch {
+        data = [];
+      }
+
+      if (data.length === 0) {
         box.innerHTML = `<div class="card-box" style="text-align:center;color:var(--red);font-size:13px;">No matching order found. Check your Order Code and Email.</div>`;
         return;
       }
@@ -810,7 +823,9 @@
           <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
             <div>📍 Zone: <strong>${escapeHtml(o.delivery_zone)}</strong>${o.courier_name ? ` · 🛵 Courier: <strong>${escapeHtml(o.courier_name)}</strong>` : ""}</div>
             ${o.rider_info ? `<div style="margin-top:4px;color:var(--emerald);">🛵 <strong>3rd-Party Dispatch:</strong> ${escapeHtml(o.rider_info)}</div>` : ""}
-            ${o.delivery_code ? `<div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(o.delivery_code)}</span> ${o.delivery_code_verified ? "(Verified)" : "(Share with rider upon arrival)"}</div>` : ""}
+            ${o.delivery_code_verified
+              ? `<div style="margin-top:6px;color:var(--emerald);">🔑 Delivery code verified.</div>`
+              : `<div style="margin-top:6px;color:var(--muted);">🔑 Keep the 4-digit delivery code shown at checkout; the rider will ask for it.</div>`}
             <div style="margin-top:6px;">Items Paid Online: <strong>₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()}</strong></div>
             <div>Dispatch Fee: <strong>${Number(o.delivery_fee ?? 0) === 0 ? "Free" : "₦" + Number(o.delivery_fee).toLocaleString() + (o.delivery_fee_paid_on_delivery !== false ? " (Pay Rider on Delivery)" : " (Paid Online)")}</strong></div>
             <div style="margin-top:4px;font-weight:800;">Order Total: ₦${Number(o.total_amount ?? 0).toLocaleString()}</div>

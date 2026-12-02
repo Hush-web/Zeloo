@@ -462,7 +462,7 @@
 
     async function loadMyOrders() {
       if (!myVendor) return;
-      const { data } = await db.from("orders").select("*").eq("vendor_id", myVendor.id).order("created_at", { ascending: false });
+      const { data } = await db.from("orders").select("id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at").eq("vendor_id", myVendor.id).order("created_at", { ascending: false });
       myOrders = data || [];
       document.getElementById("vOrderCount").textContent = myOrders.length;
 
@@ -487,7 +487,10 @@
               <strong>${escapeHtml(o.order_code)} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Payout ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Paid Upfront)</strong>
               <span class="badge">${escapeHtml((o.dispatch_status || "paid").replaceAll("_", " "))}</span>
           </div>
-          ${(o.delivery_code || o.courier_name) ? `<div style="font-size:12px;margin-bottom:6px;">${o.courier_name ? `🛵 Courier: <strong>${escapeHtml(o.courier_name)}</strong> · ` : ""}${o.delivery_code ? `🔑 Code: <strong>${escapeHtml(o.delivery_code)}</strong> ${o.delivery_code_verified ? "✅ Verified" : "⏳ Pending"}` : ""}</div>` : ""}
+          <div style="font-size:12px;margin-bottom:6px;">
+            ${o.courier_name ? `🛵 Courier: <strong>${escapeHtml(o.courier_name)}</strong> · ` : ""}
+            ${o.delivery_code_verified ? "🔑 Delivery code verified" : "⏳ Delivery code pending"}
+          </div>
           <div style="font-size:13px;margin-bottom:8px;">${itemsText}</div>
           <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
             ${contactBlock}
@@ -520,25 +523,50 @@
     }
 
     async function updateStatus(orderId, status) {
-      const order = myOrders.find(x => String(x.id) === String(orderId));
-      const payload = { dispatch_status: status };
       if (status === "delivered") {
-        if (order && order.delivery_code && !order.delivery_code_verified) {
-          const entered = prompt(`Enter buyer's 4-digit delivery code for ${order.order_code} to confirm delivery:`);
-          if (entered === null) {
-            await loadMyOrders();
-            return;
-          }
-          if (entered.trim() !== String(order.delivery_code).trim()) {
-            alert("4-digit delivery code does not match. Delivery not marked complete.");
-            await loadMyOrders();
-            return;
-          }
+        const entered = prompt("Enter the buyer's 4-digit delivery code to confirm delivery:");
+        if (entered === null) {
+          await loadMyOrders();
+          return;
         }
-        payload.delivery_code_verified = true;
-        payload.delivered_at = new Date().toISOString();
+
+        const cfg = window.ZELO_CONFIG || {};
+        const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
+        const { data: sessData } = await db.auth.getSession();
+        const token = sessData?.session?.access_token || "";
+
+        if (!workerUrl || !token) {
+          alert("Cannot verify delivery right now. Please sign in again.");
+          await loadMyOrders();
+          return;
+        }
+
+        try {
+          const res = await fetch(`${workerUrl}/api/verify-delivery`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`
+            },
+            body: JSON.stringify({ orderId, code: entered.trim() })
+          });
+          const result = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            alert(result.error || "Could not verify delivery code.");
+            await loadMyOrders();
+            return;
+          }
+        } catch (err) {
+          alert("Could not verify delivery code: " + err.message);
+          await loadMyOrders();
+          return;
+        }
+
+        await loadMyOrders();
+        return;
       }
-      const { error } = await db.from("orders").update(payload).eq("id", orderId);
+
+      const { error } = await db.from("orders").update({ dispatch_status: status }).eq("id", orderId);
       if (error) {
         alert("Could not update order status: " + error.message);
       }
