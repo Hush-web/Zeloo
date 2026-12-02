@@ -6,11 +6,36 @@ const ALLOWED_ORIGINS = new Set([
 const PLATFORM_FEE_NAIRA = 300;
 const FOOD_CATEGORY_RE = /(food|meal|restaurant|kitchen|drink|beverage|snack|bakery|grocery)/i;
 const ZONE_FEES_NAIRA = {
-  "Ado-Ekiti Central": 500,
-  "Fajuyi / Okesa": 600,
-  "EKSU / Iworoko": 800,
-  "Adebayo / Basiri": 700,
-  "Nova / Ureje": 700
+  "Ado Ekiti • Campus": 800,
+  "Ado Ekiti • Okesa": 800,
+  "Ado Ekiti • Fajuyi": 800,
+  "Ado Ekiti • Ajilosun": 800,
+  "Ado Ekiti • Old Garage": 800,
+  "Ado Ekiti • Odo-Ado": 800,
+  "Ado Ekiti • Adebayo": 1000,
+  "Ado Ekiti • Basiri": 1000,
+  "Ado Ekiti • GRA": 1000,
+  "Ado Ekiti • Housing Estate": 1000,
+  "Ado Ekiti • Oke-Ila": 1000,
+  "Ado Ekiti • Dallimore": 1000,
+  "Ado Ekiti • Nova Road": 1000,
+  "Ado Ekiti • Ajebamidele": 1200,
+  "Ado Ekiti • Ureje": 1200,
+  "Ado Ekiti • Poly Road": 1200,
+  "Ado Ekiti • Omisanjana": 1200,
+  "Ado Ekiti • Ilokun": 1200,
+  "Iworoko": 1500,
+  "Ado Ekiti • EKSU Axis": 1500,
+  "Ado Ekiti • Awedele": 1500,
+  "Ado Ekiti • Ikere Road": 1500,
+  "Ado Ekiti • ABUAD Axis": 1800
+};
+
+const TIER_ADD_NAIRA = { standard: 0, express: 400, bulk: 700 };
+const TIER_LABELS = {
+  standard: "Standard Bike Dispatch",
+  express: "Express Rider",
+  bulk: "Bulk / Heavy Parcel Rider"
 };
 
 function getVendorFeeRate(category) {
@@ -119,7 +144,7 @@ async function verifyPaystackTransaction(secretKey, reference, expectedAmountNai
   const psData = await psRes.json();
   const tx = psData?.data;
 
-  if (!psRes.ok || !psData?.status || tx?.status !== "success") {
+  if (!psRes.ok || !psData?.status || tx?.status !== "success" || tx?.currency !== "NGN") {
     return { verified: false, error: "Payment not verified" };
   }
 
@@ -271,9 +296,10 @@ export default {
         const deliveryZone = typeof body?.deliveryZone === "string" ? body.deliveryZone.trim() : "";
         const deliveryAddress = typeof body?.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
         const riderNote = typeof body?.riderNote === "string" ? body.riderNote.trim().slice(0, 300) : "";
-        const courierName = typeof body?.courierName === "string" && body.courierName.trim()
-          ? body.courierName.trim().slice(0, 80)
-          : "3rd-Party Rider";
+        const courierTierRaw = typeof body?.courierTier === "string" ? body.courierTier.trim() : "standard";
+        const courierTier = Object.prototype.hasOwnProperty.call(TIER_ADD_NAIRA, courierTierRaw)
+          ? courierTierRaw
+          : "standard";
         const rawItems = Array.isArray(body?.items) ? body.items : [];
 
         if (!isValidReference(reference) || !vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
@@ -300,14 +326,14 @@ export default {
           "Content-Type": "application/json"
         };
 
-        // Verify vendor exists and is active
+        // Verify vendor exists and is active (null is treated as active, matching the UI)
         const vendorRes = await fetch(
-          `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&is_active=eq.true&select=id,name,delivery_fee`,
+          `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=id,name,delivery_fee,zone,is_active`,
           { headers: sbHeaders }
         );
         const vendors = await vendorRes.json();
         const vendor = Array.isArray(vendors) ? vendors[0] : null;
-        if (!vendorRes.ok || !vendor) {
+        if (!vendorRes.ok || !vendor || vendor.is_active === false) {
           return jsonResponse(request, { error: "Selected store is unavailable" }, 400);
         }
 
@@ -346,7 +372,18 @@ export default {
         });
 
         const vendorPayoutNaira = Math.max(0, subtotal - vendorCommissionNaira);
-        const deliveryFee = ZONE_FEES_NAIRA[deliveryZone] ?? Math.max(0, Math.round(Number(vendor.delivery_fee ?? 500)));
+
+        // Delivery fee is computed here with the same rules as the client:
+        // zone base rate, same-zone discount, then courier tier add-on (min ₦600).
+        const zoneBase = Object.prototype.hasOwnProperty.call(ZONE_FEES_NAIRA, deliveryZone)
+          ? ZONE_FEES_NAIRA[deliveryZone]
+          : 1000;
+        const vendorZone = String(vendor.zone || "").trim().toLowerCase();
+        const baseZoneFee = vendorZone && vendorZone === deliveryZone.trim().toLowerCase()
+          ? Math.max(600, zoneBase - 200)
+          : zoneBase;
+        const deliveryFee = Math.max(600, baseZoneFee + TIER_ADD_NAIRA[courierTier]);
+        const courierName = `${TIER_LABELS[courierTier]} (${deliveryZone || "Ado Ekiti"})`;
         const totalAmount = subtotal + deliveryFee + PLATFORM_FEE_NAIRA;
 
         const isSimulatedTest =
@@ -357,6 +394,15 @@ export default {
           if (!verified.verified) {
             return jsonResponse(request, { error: verified.error || "Payment verification failed" }, 400);
           }
+        }
+
+        const existingRefRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}&select=id&limit=1`,
+          { headers: sbHeaders }
+        );
+        const existingOrders = await existingRefRes.json();
+        if (existingRefRes.ok && Array.isArray(existingOrders) && existingOrders.length > 0) {
+          return jsonResponse(request, { error: "Payment reference has already been used" }, 409);
         }
 
         const orderCode = randomOrderCode();
