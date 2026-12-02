@@ -414,16 +414,16 @@
         const promoBadge = v.delivery_fee === 0 ? "Free Delivery" : (v.promo || `₦${v.delivery_fee} Dispatch`);
         return `
           <div class="v-card" onclick="openStore('${v.slug}')">
-            <div class="v-banner" style="background-image:url('${v.banner_url || FALLBACK_BANNER}')">
-              <span class="v-promo">${promoBadge}</span>
-              <div class="v-avatar">${v.name.charAt(0)}</div>
+            <div class="v-banner" style="background-image:url('${safeUrl(v.banner_url, FALLBACK_BANNER)}')">
+              <span class="v-promo">${escapeHtml(promoBadge)}</span>
+              <div class="v-avatar">${escapeHtml(v.name.charAt(0))}</div>
             </div>
             <div class="v-body">
-              <div class="v-title">${v.name}</div>
+              <div class="v-title">${escapeHtml(v.name)}</div>
               <div class="v-meta">
                 <span class="v-tag">${feeTag}</span>
-                <span>• ${v.prep_time || '20-35 min'} •</span>
-                <span>👍 ${v.rating || '98%'}</span>
+                <span>• ${escapeHtml(v.prep_time || '20-35 min')} •</span>
+                <span>👍 ${escapeHtml(v.rating || '98%')}</span>
               </div>
             </div>
           </div>
@@ -444,11 +444,11 @@
       }
       feed.innerHTML = filtered.map(p => `
         <div class="p-card">
-          <img class="p-img" src="${p.image_url || FALLBACK_FOOD}" alt="${p.name}" loading="lazy">
+          <img class="p-img" src="${safeUrl(p.image_url, FALLBACK_FOOD)}" alt="${escapeHtml(p.name)}" loading="lazy">
           <div class="p-info">
-            <div class="p-vendor" onclick="openStore('${p.vendors.slug}')">${p.vendors.name} ›</div>
-            <div class="p-name">${p.name}</div>
-            <div class="p-desc">${p.description || ""}</div>
+            <div class="p-vendor" onclick="openStore('${p.vendors.slug}')">${escapeHtml(p.vendors.name)} ›</div>
+            <div class="p-name">${escapeHtml(p.name)}</div>
+            <div class="p-desc">${escapeHtml(p.description || "")}</div>
             <div class="p-price">₦${Number(p.price).toLocaleString()}</div>
             <div class="p-actions">
               <button class="btn-add" onclick="addItem('${p.id}', false)">+ Add</button>
@@ -478,9 +478,9 @@
         ? storeItems.map(p => `
             <div class="g-card">
               <div>
-                <img class="g-img" src="${p.image_url || FALLBACK_FOOD}" alt="${p.name}">
-                <div class="g-name">${p.name}</div>
-                <div class="g-desc">${p.description || ""}</div>
+                <img class="g-img" src="${safeUrl(p.image_url, FALLBACK_FOOD)}" alt="${escapeHtml(p.name)}">
+                <div class="g-name">${escapeHtml(p.name)}</div>
+                <div class="g-desc">${escapeHtml(p.description || "")}</div>
               </div>
               <div>
                 <div class="g-price">₦${Number(p.price).toLocaleString()}</div>
@@ -531,6 +531,7 @@
         saveBag();
         syncCart();
         if (cart.length === 0) closeCheckout();
+      }
       function clearCart() {
         if (cart.length === 0) return;
         cart = [];
@@ -538,6 +539,18 @@
         syncCart();
         closeCheckout();
       }
+      function escapeHtml(v) {
+        return String(v ?? "")
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll("\"", "&quot;")
+          .replaceAll(''', "&#39;");
+      }
+      function safeUrl(u, fallback) {
+        const s = String(u ?? "").trim();
+        if (/^https?:\/\//i.test(s) || /^\//.test(s)) return escapeHtml(s);
+        return escapeHtml(fallback);
       }
       const PLATFORM_FEE_NAIRA = 300;
 

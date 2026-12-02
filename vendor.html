@@ -198,6 +198,15 @@
   </div>
 
   <script>
+    function escapeHtml(v) {
+      return String(v ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll("\"", "&quot;")
+        .replaceAll(''', "&#39;");
+    }
+
     const cfg = window.ZELO_CONFIG || {};
     const db = (cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID"))
       ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY)
@@ -329,7 +338,11 @@
       const workerUrl = cfg.WORKER_URL || "";
 
       // Create Paystack Subaccount via Cloudflare Worker when bank details are entered & WORKER_URL is configured
-      if (workerUrl && !workerUrl.includes("YOUR_SUBDOMAIN") && acctNum.length === 10 && acctName) {
+        // Create Paystack Subaccount via Cloudflare Worker only when not already provisioned
+        const bankChanged =
+          (myVendor?.payout_acct_last4 && acctNum && acctNum.slice(-4) !== myVendor.payout_acct_last4) ||
+          (myVendor?.payout_bank && bankLabel && bankLabel !== myVendor.payout_bank);
+        if (workerUrl && !workerUrl.includes("YOUR_SUBDOMAIN") && acctNum.length === 10 && acctName && (!subaccountCode || bankChanged)) {
         try {
           const subRes = await fetch(`${workerUrl}/api/create-subaccount`, {
             method: "POST",
@@ -448,51 +461,63 @@
       document.getElementById("vOrderCount").textContent = myOrders.length;
 
       const pane = document.getElementById("paneOrders");
-      if (myOrders.length === 0) {
+        if (myOrders.length === 0) {
+          pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${escapeHtml(myVendor.name)} yet.</div>`;
+          return;
+        }
         pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${myVendor.name} yet.</div>`;
         return;
       }
 
-      pane.innerHTML = myOrders.map(o => `
+        pane.innerHTML = myOrders.map(o => {
+          const safeId = escapeHtml(o.id);
+          const statusVal = escapeHtml(o.dispatch_status || "paid");
+          const itemsText = (o.items || []).map(i => `${escapeHtml(i.qty)}× ${escapeHtml(i.name)}`).join(", ");
+          const contactBlock = o.pii_redacted
+            ? `<span class="muted">🔒 Buyer contact & address redacted (24h post-delivery privacy rule)</span>`
+            : `<div>👤 <strong>${escapeHtml(o.buyer_name)}</strong> (${escapeHtml(o.buyer_phone)})</div>
+               <div>📍 <strong>${escapeHtml(o.delivery_zone)}:</strong> ${escapeHtml(o.delivery_address)}</div>
+               ${o.delivery_note ? `<div>📝 Note: ${escapeHtml(o.delivery_note)}</div>` : ""}`;
+          return `
         <div class="card">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <strong>${o.order_code} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Payout ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Paid Upfront)</strong>
-            <span class="badge">${o.dispatch_status.replaceAll("_", " ")}</span>
+              <strong>${escapeHtml(o.order_code)} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Payout ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Paid Upfront)</strong>
+              <span class="badge">${escapeHtml((o.dispatch_status || "paid").replaceAll("_", " "))}</span>
           </div>
           ${(o.delivery_code || o.courier_name) ? `<div style="font-size:12px;margin-bottom:6px;">${o.courier_name ? `🛵 Courier: <strong>${o.courier_name}</strong> · ` : ""}${o.delivery_code ? `🔑 Code: <strong>${o.delivery_code}</strong> ${o.delivery_code_verified ? "✅ Verified" : "⏳ Pending"}` : ""}</div>` : ""}
           <div style="font-size:13px;margin-bottom:8px;">
-            ${(o.items || []).map(i => `${i.qty}× ${i.name}`).join(", ")}
+            <div style="font-size:13px;margin-bottom:8px;">${itemsText}</div>
           </div>
-          <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
+            <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
+              ${contactBlock}
+            </div>
             ${o.pii_redacted
-              ? `<span class="muted">🔒 Buyer contact & address redacted (24h post-delivery privacy rule)</span>`
-              : `<div>👤 <strong>${o.buyer_name}</strong> (${o.buyer_phone})</div>
-                 <div>📍 <strong>${o.delivery_zone}:</strong> ${o.delivery_address}</div>
-                 ${o.delivery_note ? `<div>📝 Note: ${o.delivery_note}</div>` : ""}`
             }
           </div>
 
           <label class="lbl" style="margin-top:0;">3rd-Party Rider Details (Optional)</label>
           <div style="display:flex;gap:6px;margin-bottom:8px;">
-            <input type="text" id="rider_${o.id}" class="field" style="padding:8px;" value="${o.rider_info || ""}" placeholder="e.g. Dispatch Rider Musa - 0803...">
-            <button class="pill-btn" onclick="saveRider('${o.id}')">Save</button>
+              <input type="text" id="rider_${safeId}" class="field" style="padding:8px;" value="${escapeHtml(o.rider_info || "")}" placeholder="e.g. Dispatch Rider Musa - 0803...">
+              <button class="pill-btn" onclick="saveRider('${safeId}')">Save</button>
           </div>
 
           <label class="lbl">Update Fulfillment & 3rd-Party Dispatch Status</label>
-          <select class="field" style="padding:9px;" onchange="updateStatus('${o.id}', this.value)">
-            <option value="paid" ${o.dispatch_status === 'paid' ? 'selected' : ''}>Paid (New Order)</option>
-            <option value="preparing" ${o.dispatch_status === 'preparing' ? 'selected' : ''}>Preparing in Kitchen / Store</option>
-            <option value="ready_for_rider" ${o.dispatch_status === 'ready_for_rider' ? 'selected' : ''}>Ready for 3rd-Party Rider Pickup</option>
-            <option value="in_transit" ${o.dispatch_status === 'in_transit' ? 'selected' : ''}>Handed to 3rd-Party Rider (In Transit)</option>
-            <option value="delivered" ${o.dispatch_status === 'delivered' ? 'selected' : ''}>Delivered (Starts 24h PII Redaction)</option>
+            <select class="field" style="padding:9px;" onchange="updateStatus('${safeId}', this.value)">
+              <option value="paid" ${statusVal === 'paid' ? 'selected' : ""}>Paid (New Order)</option>
+              <option value="preparing" ${statusVal === 'preparing' ? 'selected' : ""}>Preparing in Kitchen / Store</option>
+              <option value="ready_for_rider" ${statusVal === 'ready_for_rider' ? 'selected' : ""}>Ready for 3rd-Party Rider Pickup</option>
+              <option value="in_transit" ${statusVal === 'in_transit' ? 'selected' : ""}>Handed to 3rd-Party Rider (In Transit)</option>
+              <option value="delivered" ${statusVal === 'delivered' ? 'selected' : ""}>Delivered (Starts 24h PII Redaction)</option>
           </select>
         </div>
-      `).join("");
+        `;
+        }).join("");
     }
 
     async function saveRider(orderId) {
       const info = document.getElementById("rider_" + orderId).value.trim();
-      await db.from("orders").update({ rider_info: info }).eq("id", orderId);
+        const { error } = await db.from("orders").update({ rider_info: info }).eq("id", orderId);
+        if (error) return alert("Could not update rider info: " + error.message);
       alert("3rd-party rider info updated for buyer tracking!");
     }
 

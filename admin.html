@@ -177,6 +177,14 @@
     const loginMsg = document.getElementById("loginMsg");
     const ordersList = document.getElementById("ordersList");
     const storesList = document.getElementById("storesList");
+    function escapeHtml(v) {
+      return String(v ?? "")
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll("\"", "&quot;")
+        .replaceAll(''', "&#39;");
+    }
     const statusFilter = document.getElementById("statusFilter");
 
     let allOrders = [];
@@ -251,25 +259,25 @@
           ? `<span class="badge ok">Code Verified (${o.delivery_code || "----"})</span>`
           : `<span class="badge warn">Code: ${o.delivery_code || "----"} (Unverified)</span>`;
 
-        const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${o.items_summary || "Items"}. Buyer area: ${o.delivery_area || "Ado-Ekiti"}. Please confirm prep.`;
-          const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || o.delivery_zone || "Ado-Ekiti"}. Rider payout: ₦${o.delivery_fee || 0} (Paid upfront; nothing to collect from buyer).`;
+        const vendorText = `Zelo Order #${escapeHtml(orderRef)} for ${escapeHtml(store.name || "Store")}: ${o.items_summary || "Items"}. Buyer area: ${o.delivery_area || "Ado-Ekiti"}. Please confirm prep.`;
+          const riderText = `Zelo Pickup #${escapeHtml(orderRef)} via ${escapeHtml(o.courier_name || "3rd-Party Rider")} at ${escapeHtml(store.name || "Store")} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || o.delivery_zone || "Ado-Ekiti"}. Rider payout: ₦${o.delivery_fee || 0} (Paid upfront; nothing to collect from buyer).`;
 
         return `
           <div class="order-item">
             <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px;">
-              <strong>Order #${orderRef} · ${store.name || "Store"}</strong>
+              <strong>Order #${escapeHtml(orderRef)} · ${escapeHtml(store.name || "Store")}</strong>
               <div>
-                <span class="badge">${o.status || "pending"}</span>
+                <span class="badge">${escapeHtml(o.status || "pending")}</span>
                 ${codeBadge}
               </div>
             </div>
             <p class="muted" style="margin:8px 0 4px;">
               Items: <strong>₦${Number(o.subtotal ?? o.items_total ?? o.total_amount ?? 0).toLocaleString()}</strong> ·
-              Courier: <strong>${o.courier_name || "3rd-Party Rider"}</strong> ·
+              Courier: <strong>${escapeHtml(o.courier_name || "3rd-Party Rider")}</strong> ·
               Rider payout (prepaid): <strong>₦${Number(o.delivery_fee ?? 0).toLocaleString()}</strong> · Platform fee: <strong>₦300</strong>
             </p>
             <p class="muted" style="margin:0;">
-              Zone/Area: ${o.delivery_zone || o.delivery_area || "—"} ·
+              Zone/Area: ${escapeHtml(o.delivery_zone || o.delivery_area || "—")} ·
               Buyer phone: ${o.pii_redacted ? "🔒 Redacted (24h)" : (o.buyer_phone || "Not provided")}
             </p>
             <div class="row-actions">
@@ -322,8 +330,8 @@
       storesList.innerHTML = allStores.map(s => `
         <div class="order-item" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
           <div>
-            <strong>${s.name}</strong>
-            <div class="muted">${s.address || "Ado-Ekiti"} · Status: ${s.is_active === false ? "Paused" : "Active"}</div>
+            <strong>${escapeHtml(s.name)}</strong>
+            <div class="muted">${escapeHtml(s.address || "Ado-Ekiti")} · Status: ${s.is_active === false ? "Paused" : "Active"}</div>
           </div>
           <button type="button" class="secondary small" onclick="toggleStore('${s.id}', ${s.is_active === false})">
             ${s.is_active === false ? "Activate" : "Pause"}

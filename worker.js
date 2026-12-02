@@ -1,20 +1,38 @@
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization"
-};
+const ALLOWED_ORIGINS = new Set([
+  "https://zellong.workers.dev",
+  "https://zeloo.zellong.workers.dev"
+]);
 
-function jsonResponse(data, status = 200) {
+function getCorsHeaders(request) {
+  const origin = request.headers.get("Origin") || "";
+  const headers = {
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Vary": "Origin"
+  };
+  if (ALLOWED_ORIGINS.has(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
+
+function jsonResponse(request, data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", ...CORS_HEADERS }
+    headers: {
+      "Content-Type": "application/json",
+      ...getCorsHeaders(request)
+    }
   });
 }
 
 export default {
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, {
+        status: 204,
+        headers: getCorsHeaders(request)
+      });
     }
 
     const url = new URL(request.url);
@@ -23,40 +41,44 @@ export default {
     if (url.pathname === "/api/verify-payment" && request.method === "POST") {
       try {
         const { reference, expectedAmountNaira } = await request.json();
-        if (!reference) {
-          return jsonResponse({ verified: false, error: "Missing payment reference" }, 400);
+        if (!reference || typeof reference !== "string") {
+          return jsonResponse(request, { verified: false, error: "Invalid payment reference" }, 400);
         }
 
-        const psRes = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
-          headers: {
-            Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`,
-            "Content-Type": "application/json"
+        const psRes = await fetch(
+          `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference.trim())}`,
+          {
+            headers: {
+              Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`,
+              "Content-Type": "application/json"
+            }
           }
-        });
+        );
 
         const psData = await psRes.json();
         const tx = psData?.data;
 
-        if (!psRes.ok || !psData.status || tx?.status !== "success") {
-          return jsonResponse({ verified: false, error: "Transaction not successful on Paystack" }, 400);
+        if (!psRes.ok || !psData?.status || tx?.status !== "success") {
+          return jsonResponse(request, { verified: false, error: "Payment not verified" }, 400);
         }
 
         const paidNaira = Math.round((tx.amount || 0) / 100);
-        if (expectedAmountNaira && paidNaira < Number(expectedAmountNaira)) {
-          return jsonResponse({
+        if (expectedAmountNaira !== undefined && paidNaira < Number(expectedAmountNaira)) {
+          return jsonResponse(request, {
             verified: false,
-            error: `Amount mismatch: expected ₦${expectedAmountNaira}, paid ₦${paidNaira}`
+            error: "Paid amount does not match expected total"
           }, 400);
         }
 
-        return jsonResponse({
+        return jsonResponse(request, {
           verified: true,
           reference: tx.reference,
           amountNaira: paidNaira,
           paidAt: tx.paid_at
         });
       } catch (err) {
-        return jsonResponse({ verified: false, error: err.message }, 500);
+        console.error("verify-payment error:", err);
+        return jsonResponse(request, { verified: false, error: "Verification service unavailable" }, 502);
       }
     }
 
@@ -65,7 +87,7 @@ export default {
       try {
         const { businessName, bankCode, accountNumber, percentageCharge } = await request.json();
         if (!businessName || !bankCode || !accountNumber) {
-          return jsonResponse({ error: "businessName, bankCode, and accountNumber are required" }, 400);
+          return jsonResponse(request, { error: "Missing required bank or business fields" }, 400);
         }
 
         const psRes = await fetch("https://api.paystack.co/subaccount", {
@@ -75,35 +97,34 @@ export default {
             "Content-Type": "application/json"
           },
           body: JSON.stringify({
-            business_name: businessName,
-            settlement_bank: bankCode,
-            account_number: accountNumber,
+            business_name: String(businessName).trim(),
+            settlement_bank: String(bankCode).trim(),
+            account_number: String(accountNumber).trim(),
             percentage_charge: typeof percentageCharge === "number" ? percentageCharge : 10
           })
         });
 
         const psData = await psRes.json();
-        if (!psRes.ok || !psData.status) {
-          return jsonResponse({ error: psData.message || "Failed to create Paystack subaccount" }, 400);
+        if (!psRes.ok || !psData?.status) {
+          return jsonResponse(request, { error: "Could not create payout subaccount" }, 400);
         }
 
-        return jsonResponse({
+        return jsonResponse(request, {
           subaccountCode: psData.data.subaccount_code,
           settlementBank: psData.data.settlement_bank,
           accountNumber: psData.data.account_number
         });
       } catch (err) {
-        return jsonResponse({ error: err.message }, 500);
+        console.error("create-subaccount error:", err);
+        return jsonResponse(request, { error: "Payout service unavailable" }, 502);
       }
     }
 
-    // 3. Trigger 24h Post-Delivery PII Redaction RPC in Supabase
-    if (url.pathname === "/api/redact-pii" && request.method === "POST") {
-      const result = await runPiiRedaction(env);
-      return jsonResponse(result, result.ok ? 200 : 500);
+    if (url.pathname === "/api/health" && request.method === "GET") {
+      return jsonResponse(request, { status: "ok" });
     }
 
-    return jsonResponse({ status: "Zelo Worker online" });
+    return jsonResponse(request, { error: "Not found" }, 404);
   },
 
   // Scheduled cron runs every hour if configured in wrangler.toml
@@ -114,7 +135,8 @@ export default {
 
 async function runPiiRedaction(env) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
-    return { ok: false, error: "Missing Supabase worker secrets" };
+    console.error("Missing Supabase worker secrets for PII redaction");
+    return { ok: false };
   }
 
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/redact_delivered_order_pii`, {
@@ -127,11 +149,11 @@ async function runPiiRedaction(env) {
     body: "{}"
   });
 
-  const redactedRows = await res.json();
   if (!res.ok) {
-    return { ok: false, error: redactedRows };
+    console.error("PII redaction RPC failed with status:", res.status);
+    return { ok: false };
   }
+
+  const redactedRows = await res.json();
   return { ok: true, redactedRows };
 }
-
-

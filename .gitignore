@@ -1,0 +1,3 @@
+# Local audit/report artifacts — must never be committed
+zeloo-architecture-audit.md
+*.audit.local.md
