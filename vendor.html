@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://js.paystack.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.workers.dev; frame-src https://js.paystack.co https://checkout.paystack.com; form-action 'self';">
   <meta name="color-scheme" content="light">
   <title>Zelo Vendor Studio — Onboard & Manage Storefront</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -347,16 +348,18 @@
             const { data: sessData } = await db.auth.getSession();
             const accessToken = sessData?.session?.access_token || "";
             const subRes = await fetch(`${workerUrl}/api/create-subaccount`, {
-            method: "POST",
-              "Content-Type": "application/json",
-              ...(accessToken ? { "Authorization": `Bearer ${accessToken}` } : {})
-            body: JSON.stringify({
-              businessName: acctName || name,
-              bankCode,
-              accountNumber: acctNum,
-              percentageCharge: 10
-            })
-          });
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                ...(accessToken ? { "Authorization": `Bearer ${accessToken}` } : {})
+              },
+              body: JSON.stringify({
+                businessName: acctName || name,
+                bankCode,
+                accountNumber: acctNum,
+                percentageCharge: 10
+              })
+            });
           const subData = await subRes.json();
           if (subRes.ok && subData.subaccountCode) {
             subaccountCode = subData.subaccountCode;
@@ -405,10 +408,10 @@
       document.getElementById("myProductsList").innerHTML = myProducts.map(p => `
         <div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;">
           <div>
-            <strong style="font-size:14px;">${p.name}</strong>
+            <strong style="font-size:14px;">${escapeHtml(p.name)}</strong>
             <div class="muted">₦${Number(p.price).toLocaleString()} • ${p.category}</div>
           </div>
-          <button class="del-btn" onclick="deleteProduct('${p.id}')">Delete</button>
+          <button class="del-btn" data-action="delete-product" data-product-id="${escapeHtml(p.id)}">Delete</button>
         </div>
       `).join("");
     }
@@ -464,15 +467,12 @@
       document.getElementById("vOrderCount").textContent = myOrders.length;
 
       const pane = document.getElementById("paneOrders");
-        if (myOrders.length === 0) {
-          pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${escapeHtml(myVendor.name)} yet.</div>`;
-          return;
-        }
-        pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${myVendor.name} yet.</div>`;
+      if (myOrders.length === 0) {
+        pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${escapeHtml(myVendor.name)} yet.</div>`;
         return;
       }
 
-        pane.innerHTML = myOrders.map(o => {
+      pane.innerHTML = myOrders.map(o => {
           const safeId = escapeHtml(o.id);
           const statusVal = escapeHtml(o.dispatch_status || "paid");
           const itemsText = (o.items || []).map(i => `${escapeHtml(i.qty)}× ${escapeHtml(i.name)}`).join(", ");
@@ -487,25 +487,20 @@
               <strong>${escapeHtml(o.order_code)} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Payout ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Paid Upfront)</strong>
               <span class="badge">${escapeHtml((o.dispatch_status || "paid").replaceAll("_", " "))}</span>
           </div>
-          ${(o.delivery_code || o.courier_name) ? `<div style="font-size:12px;margin-bottom:6px;">${o.courier_name ? `🛵 Courier: <strong>${o.courier_name}</strong> · ` : ""}${o.delivery_code ? `🔑 Code: <strong>${o.delivery_code}</strong> ${o.delivery_code_verified ? "✅ Verified" : "⏳ Pending"}` : ""}</div>` : ""}
-          <div style="font-size:13px;margin-bottom:8px;">
-            <div style="font-size:13px;margin-bottom:8px;">${itemsText}</div>
-          </div>
-            <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
-              ${contactBlock}
-            </div>
-            ${o.pii_redacted
-            }
+          ${(o.delivery_code || o.courier_name) ? `<div style="font-size:12px;margin-bottom:6px;">${o.courier_name ? `🛵 Courier: <strong>${escapeHtml(o.courier_name)}</strong> · ` : ""}${o.delivery_code ? `🔑 Code: <strong>${escapeHtml(o.delivery_code)}</strong> ${o.delivery_code_verified ? "✅ Verified" : "⏳ Pending"}` : ""}</div>` : ""}
+          <div style="font-size:13px;margin-bottom:8px;">${itemsText}</div>
+          <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
+            ${contactBlock}
           </div>
 
           <label class="lbl" style="margin-top:0;">3rd-Party Rider Details (Optional)</label>
           <div style="display:flex;gap:6px;margin-bottom:8px;">
               <input type="text" id="rider_${safeId}" class="field" style="padding:8px;" value="${escapeHtml(o.rider_info || "")}" placeholder="e.g. Dispatch Rider Musa - 0803...">
-              <button class="pill-btn" onclick="saveRider('${safeId}')">Save</button>
+              <button class="pill-btn" data-action="save-rider" data-order-id="${safeId}">Save</button>
           </div>
 
           <label class="lbl">Update Fulfillment & 3rd-Party Dispatch Status</label>
-            <select class="field" style="padding:9px;" onchange="updateStatus('${safeId}', this.value)">
+            <select class="field" style="padding:9px;" data-action="update-status" data-order-id="${safeId}">
               <option value="paid" ${statusVal === 'paid' ? 'selected' : ""}>Paid (New Order)</option>
               <option value="preparing" ${statusVal === 'preparing' ? 'selected' : ""}>Preparing in Kitchen / Store</option>
               <option value="ready_for_rider" ${statusVal === 'ready_for_rider' ? 'selected' : ""}>Ready for 3rd-Party Rider Pickup</option>
@@ -549,6 +544,21 @@
       }
       await loadMyOrders();
     }
+
+    document.getElementById("paneOrders").addEventListener("click", (event) => {
+      const btn = event.target.closest('[data-action="save-rider"]');
+      if (btn) saveRider(btn.getAttribute("data-order-id"));
+    });
+
+    document.getElementById("paneOrders").addEventListener("change", (event) => {
+      const select = event.target.closest('select[data-action="update-status"]');
+      if (select) updateStatus(select.getAttribute("data-order-id"), select.value);
+    });
+
+    document.getElementById("myProductsList").addEventListener("click", (event) => {
+      const btn = event.target.closest('[data-action="delete-product"]');
+      if (btn) deleteProduct(btn.getAttribute("data-product-id"));
+    });
 
     checkSession();
   </script>

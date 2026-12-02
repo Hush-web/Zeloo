@@ -1,0 +1,17 @@
+name = "zelo-api"
+main = "worker.js"
+compatibility_date = "2026-12-02"
+
+# Hourly PII redaction (handled by the `scheduled` export in worker.js)
+[triggers]
+crons = ["0 * * * *"]
+
+# ---------------------------------------------------------------------------
+# Secrets are intentionally NOT stored in this file. Set them once with:
+#
+#   wrangler secret put PAYSTACK_SECRET_KEY
+#   wrangler secret put SUPABASE_URL
+#   wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+#
+# Deploy with:  wrangler deploy
+# ---------------------------------------------------------------------------

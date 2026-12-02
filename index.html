@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://js.paystack.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api.paystack.co; frame-src https://js.paystack.co https://checkout.paystack.com; form-action 'self';">
   <meta name="color-scheme" content="light">
   <title>Zelo — Food & Essentials</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -54,7 +55,8 @@
     .vendor-scroll { display: flex; gap: 14px; overflow-x: auto; padding: 0 18px 16px; scrollbar-width: none; }
     .vendor-scroll::-webkit-scrollbar { display: none; }
     .v-card { min-width: 255px; background: var(--surface); border-radius: 18px; border: 1px solid var(--border); overflow: hidden; box-shadow: 0 4px 14px rgba(15, 23, 42, 0.04); cursor: pointer; }
-    .v-banner { height: 112px; position: relative; background-size: cover; background-position: center; background-color: #EAE6DF; }
+    .v-banner { height: 112px; position: relative; background-size: cover; background-position: center; background-color: #EAE6DF; overflow: hidden; }
+    .v-banner-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
     .v-promo { position: absolute; top: 10px; left: 10px; background: var(--amber); color: var(--navy); font-size: 11px; font-weight: 800; padding: 4px 9px; border-radius: 8px; }
     .v-avatar { position: absolute; bottom: -16px; left: 14px; width: 42px; height: 42px; border-radius: 12px; background: var(--navy); color: #fff; font-family: Georgia, serif; font-size: 18px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 3px solid var(--surface); }
     .v-body { padding: 22px 14px 14px; }
@@ -413,15 +415,16 @@
         const feeTag = v.delivery_fee === 0 ? "Free" : `₦${v.delivery_fee}`;
         const promoBadge = v.delivery_fee === 0 ? "Free Delivery" : (v.promo || `₦${v.delivery_fee} Dispatch`);
         return `
-          <div class="v-card" onclick="openStore('${v.slug}')">
-            <div class="v-banner" style="background-image:url('${safeUrl(v.banner_url, FALLBACK_BANNER)}')">
+          <div class="v-card" data-open-slug="${escapeHtml(v.slug)}">
+            <div class="v-banner">
+              <img class="v-banner-img" src="${safeUrl(v.banner_url, FALLBACK_BANNER)}" alt="" loading="lazy">
               <span class="v-promo">${escapeHtml(promoBadge)}</span>
               <div class="v-avatar">${escapeHtml(v.name.charAt(0))}</div>
             </div>
             <div class="v-body">
               <div class="v-title">${escapeHtml(v.name)}</div>
               <div class="v-meta">
-                <span class="v-tag">${feeTag}</span>
+                <span class="v-tag">${escapeHtml(feeTag)}</span>
                 <span>• ${escapeHtml(v.prep_time || '20-35 min')} •</span>
                 <span>👍 ${escapeHtml(v.rating || '98%')}</span>
               </div>
@@ -446,13 +449,13 @@
         <div class="p-card">
           <img class="p-img" src="${safeUrl(p.image_url, FALLBACK_FOOD)}" alt="${escapeHtml(p.name)}" loading="lazy">
           <div class="p-info">
-            <div class="p-vendor" onclick="openStore('${p.vendors.slug}')">${escapeHtml(p.vendors.name)} ›</div>
+            <div class="p-vendor" data-open-slug="${escapeHtml(p.vendors.slug)}">${escapeHtml(p.vendors.name)} ›</div>
             <div class="p-name">${escapeHtml(p.name)}</div>
             <div class="p-desc">${escapeHtml(p.description || "")}</div>
             <div class="p-price">₦${Number(p.price).toLocaleString()}</div>
             <div class="p-actions">
-              <button class="btn-add" onclick="addItem('${p.id}', false)">+ Add</button>
-              <button class="btn-buy" onclick="addItem('${p.id}', true)">Buy Now</button>
+              <button class="btn-add" data-add-id="${escapeHtml(p.id)}" data-instant="false">+ Add</button>
+              <button class="btn-buy" data-add-id="${escapeHtml(p.id)}" data-instant="true">Buy Now</button>
             </div>
           </div>
         </div>
@@ -484,7 +487,7 @@
               </div>
               <div>
                 <div class="g-price">₦${Number(p.price).toLocaleString()}</div>
-                <button class="btn-buy" style="width:100%;padding:9px;" onclick="addItem('${p.id}', false)">+ Add to Bag</button>
+                <button class="btn-buy" style="width:100%;padding:9px;" data-add-id="${escapeHtml(p.id)}" data-instant="false">+ Add to Bag</button>
               </div>
             </div>
           `).join("")
@@ -513,6 +516,7 @@
           id: item.id,
           vendor_id: item.vendor_id,
           vendor_name: item.vendors.name,
+          vendor_zone: item.vendors.zone,
           delivery_fee: item.vendors.delivery_fee,
           name: item.name,
           price: Number(item.price),
@@ -559,7 +563,7 @@
         const tierEl = document.getElementById("courierTier");
         const zone = zoneEl ? zoneEl.value : document.getElementById("zoneText").textContent;
         const tier = tierEl ? tierEl.value : "standard";
-        const vendorZone = cart.length > 0 ? String(cart[0].zone || "") : "";
+        const vendorZone = cart.length > 0 ? String(cart[0].vendor_zone || cart[0].zone || "") : "";
         const zoneRates = {
           "Ado Ekiti • Campus": 800,
           "Ado Ekiti • Okesa": 800,
@@ -622,15 +626,15 @@
       document.getElementById("sheetItems").innerHTML = cart.map(i => `
         <div class="cart-item-row">
           <div style="flex:1; min-width:0;">
-            <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${i.name}</div>
+            <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(i.name)}</div>
             <div style="font-size:12px;color:var(--muted);">₦${Number(i.price * i.qty).toLocaleString()}</div>
           </div>
           <div class="qty-box">
-            <button onclick="updateQty('${i.id}', -1)">−</button>
-            <span>${i.qty}</span>
-            <button onclick="updateQty('${i.id}', 1)">+</button>
+            <button data-qty-id="${escapeHtml(i.id)}" data-delta="-1">−</button>
+            <span>${escapeHtml(i.qty)}</span>
+            <button data-qty-id="${escapeHtml(i.id)}" data-delta="1">+</button>
           </div>
-          <button class="del-btn" onclick="updateQty('${i.id}', -${i.qty})">✕</button>
+          <button class="del-btn" data-qty-id="${escapeHtml(i.id)}" data-delta="${-Number(i.qty)}">✕</button>
         </div>
       `).join("");
     }
@@ -645,10 +649,11 @@
       if (!db) return alert("Supabase not configured in config.js");
       if (cart.length === 0) return alert("Your bag is empty.");
 
-        const name = document.getElementById("custName").value.trim();
+      const name = document.getElementById("custName").value.trim();
       const phone = document.getElementById("custPhone").value.trim();
       const email = document.getElementById("custEmail").value.trim();
       const zone = document.getElementById("custZone").value;
+      const tier = document.getElementById("courierTier").value;
       const addr = document.getElementById("addrField").value.trim();
       const note = document.getElementById("noteField").value.trim();
 
@@ -657,45 +662,39 @@
       }
 
       const vendorId = cart[0].vendor_id;
-      const vendorName = cart[0].vendor_name;
       const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
       const quote = getCourierQuote();
-      const fee = quote.fee;
-      const courierName = quote.courierName;
-        const platFee = PLATFORM_FEE_NAIRA;
-        const totalNaira = sub + fee + platFee;
-        const onlinePayNaira = totalNaira;
-      const orderCode = "ZLO-" + Math.floor(1000 + Math.random() * 9000);
-      const deliveryCode = String(Math.floor(1000 + Math.random() * 9000));
-      const emailHash = await sha256Hex(email);
-      const orderItems = cart.map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty }));
+      const onlinePayNaira = sub + quote.fee + PLATFORM_FEE_NAIRA;
+      const orderItems = cart.map(i => ({ id: i.id, qty: i.qty }));
 
-      const recordOrderInDb = async (paystackRef) => {
-        const { error } = await db.rpc("create_zelo_order", {
-          p_order_code: orderCode,
-          p_vendor_id: vendorId,
-          p_customer_name: name,
-          p_customer_phone: phone,
-          p_buyer_email_hash: emailHash,
-          p_delivery_zone: zone,
-          p_delivery_address: addr,
-          p_rider_note: note,
-          p_items: orderItems,
-          p_subtotal: sub,
-          p_delivery_fee: fee,
-          p_platform_fee: platFee,
-          p_total_amount: totalNaira,
-          p_delivery_fee_paid_on_delivery: false,
-          p_courier_name: courierName,
-          p_delivery_code: deliveryCode,
-          p_paystack_ref: paystackRef
+      const submitVerifiedOrder = async (reference) => {
+        const workerUrl = (cfg.WORKER_URL || "").replace(/\/+$/, "");
+        if (!workerUrl) throw new Error("Checkout service is not configured");
+        const res = await fetch(`${workerUrl}/api/checkout`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reference,
+            vendorId,
+            customerName: name,
+            customerPhone: phone,
+            customerEmail: email,
+            deliveryZone: zone,
+            deliveryAddress: addr,
+            riderNote: note,
+            courierTier: tier,
+            items: orderItems
+          })
         });
-
-        if (error) {
-          alert("Order save error: " + error.message);
-          return;
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || `Checkout failed (${res.status})`);
         }
+        return data;
+      };
 
+      const finalizeOrder = (order) => {
+        const itemsSummary = cart.map(i => `${i.qty}× ${i.name}`).join(", ");
         cart = [];
         saveBag();
         syncCart();
@@ -704,10 +703,9 @@
         document.getElementById("addrField").value = "";
         document.getElementById("noteField").value = "";
         closeCheckout();
-
         const sheetEl = document.getElementById("sheetBg");
         if (sheetEl) sheetEl.style.display = "none";
-        document.getElementById("trackCode").value = orderCode;
+        document.getElementById("trackCode").value = order.orderCode;
         document.getElementById("trackEmail").value = email;
         switchView("trackView");
         const trackBox = document.getElementById("trackResult");
@@ -715,24 +713,22 @@
           trackBox.innerHTML = `
             <div class="card-box">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                <strong>${orderCode} • ${vendorName}</strong>
-                  <span class="status-badge">Paid Upfront</span>
-                </div>
-                <div style="font-size:13px;margin-bottom:8px;">
-                  ${orderItems.map(i => `${i.qty}× ${i.name}`).join(", ")}
-                </div>
-                <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
-                  <div>📍 Zone: <strong>${zone}</strong> · 🛵 Courier: <strong>${courierName}</strong></div>
-                  <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${deliveryCode}</span> (Share with rider upon arrival)</div>
-                  <div style="margin-top:6px;">Items: <strong>₦${Number(sub).toLocaleString()}</strong> · Dispatch: <strong>₦${Number(fee).toLocaleString()}</strong> · Platform Fee: <strong>₦${Number(platFee).toLocaleString()}</strong></div>
-                  <div>Rider Payment: <strong>Nothing to pay the rider on delivery</strong></div>
-                  <div style="margin-top:4px;font-weight:800;">Total Paid Online: ₦${Number(totalNaira).toLocaleString()}</div>
-                </div>
+                <strong>${escapeHtml(order.orderCode)} • ${escapeHtml(order.vendorName)}</strong>
+                <span class="status-badge">Paid Upfront</span>
+              </div>
+              <div style="font-size:13px;margin-bottom:8px;">${escapeHtml(itemsSummary)}</div>
+              <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
+                <div>📍 Zone: <strong>${escapeHtml(zone)}</strong> · 🛵 Courier: <strong>${escapeHtml(order.courierName)}</strong></div>
+                <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(order.deliveryCode)}</span> (Share with rider upon arrival)</div>
+                <div style="margin-top:6px;">Items: <strong>₦${Number(order.subtotal).toLocaleString()}</strong> · Dispatch: <strong>₦${Number(order.deliveryFee).toLocaleString()}</strong> · Platform Fee: <strong>₦${Number(order.platformFee).toLocaleString()}</strong></div>
+                <div>Rider Payment: <strong>Nothing to pay the rider on delivery</strong></div>
+                <div style="margin-top:4px;font-weight:800;">Total Paid Online: ₦${Number(order.totalAmount).toLocaleString()}</div>
+              </div>
             </div>
           `;
         }
         window.scrollTo({ top: 0, behavior: "smooth" });
-        try { await lookupOrder(true); } catch (e) { console.warn("lookupOrder sync:", e); }
+        try { lookupOrder(true); } catch (e) { console.warn("lookupOrder sync:", e); }
       };
 
       const pk = cfg.PAYSTACK_PUBLIC_KEY || "";
@@ -742,30 +738,15 @@
           email: email,
           amount: Math.max(100, onlinePayNaira * 100),
           currency: "NGN",
-          ref: `${orderCode}-${Date.now()}`,
+          ref: `ZLO-${Date.now()}`,
           callback: (res) => {
             (async () => {
               try {
-                const workerUrl = cfg.WORKER_URL || "";
-                if (workerUrl) {
-                  const vRes = await fetch(`${workerUrl}/api/verify-payment`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ reference: res.reference, expectedAmountNaira: onlinePayNaira })
-                  });
-                  const vData = await vRes.json();
-                  if (!vData.verified) {
-                    if (!pk.startsWith("pk_test_")) {
-                      return alert("Payment verification failed: " + (vData.error || "Please contact support"));
-                    }
-                    console.warn("Test mode verification notice:", vData.error);
-                  }
-                }
-                await recordOrderInDb(res.reference);
+                const order = await submitVerifiedOrder(res.reference);
+                finalizeOrder(order);
               } catch (err) {
-                console.error("Post-payment error:", err);
-                alert("Payment completed (Ref: " + res.reference + "), finalizing order...");
-                await recordOrderInDb(res.reference);
+                console.error("Checkout error:", err);
+                alert("Payment received, but the order could not be created:\n" + err.message + "\n\nReference: " + res.reference + "\nPlease contact support with this reference.");
               }
             })();
           },
@@ -773,8 +754,13 @@
         });
         handler.openIframe();
       } else {
-        if (confirm(`[Paystack Test Simulation]\nPay ₦${onlinePayNaira.toLocaleString()} online for items from ${vendorName}?\nDispatch fee (₦${fee.toLocaleString()}) is paid to the rider on delivery.\n\n(Add your pk_test_ key in config.js for the live Paystack popup)`)) {
-          await recordOrderInDb("PSK_TEST_" + Date.now());
+        if (confirm(`[Test Checkout]\nPay ₦${onlinePayNaira.toLocaleString()} for items from ${cart[0].vendor_name}?\n\nThis only succeeds if ALLOW_TEST_CHECKOUT=true is set on the Worker.`)) {
+          try {
+            const order = await submitVerifiedOrder("PSK_TEST_" + Date.now());
+            finalizeOrder(order);
+          } catch (err) {
+            alert("Test checkout failed: " + err.message);
+          }
         }
       }
     }
@@ -815,16 +801,16 @@
       box.innerHTML = `
         <div class="card-box">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong>${o.order_code} • ${o.vendor_name}</strong>
-            <span class="status-badge">${labels[o.dispatch_status] || o.dispatch_status}</span>
+            <strong>${escapeHtml(o.order_code)} • ${escapeHtml(o.vendor_name)}</strong>
+            <span class="status-badge">${escapeHtml(labels[o.dispatch_status] || o.dispatch_status)}</span>
           </div>
           <div style="font-size:13px;margin-bottom:8px;">
-            ${(o.items || []).map(i => `${i.qty}× ${i.name}`).join(", ")}
+            ${(o.items || []).map(i => `${escapeHtml(i.qty)}× ${escapeHtml(i.name)}`).join(", ")}
           </div>
           <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
-            <div>📍 Zone: <strong>${o.delivery_zone}</strong>${o.courier_name ? ` · 🛵 Courier: <strong>${o.courier_name}</strong>` : ""}</div>
-            ${o.rider_info ? `<div style="margin-top:4px;color:var(--emerald);">🛵 <strong>3rd-Party Dispatch:</strong> ${o.rider_info}</div>` : ""}
-            ${o.delivery_code ? `<div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${o.delivery_code}</span> ${o.delivery_code_verified ? "(Verified)" : "(Share with rider upon arrival)"}</div>` : ""}
+            <div>📍 Zone: <strong>${escapeHtml(o.delivery_zone)}</strong>${o.courier_name ? ` · 🛵 Courier: <strong>${escapeHtml(o.courier_name)}</strong>` : ""}</div>
+            ${o.rider_info ? `<div style="margin-top:4px;color:var(--emerald);">🛵 <strong>3rd-Party Dispatch:</strong> ${escapeHtml(o.rider_info)}</div>` : ""}
+            ${o.delivery_code ? `<div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(o.delivery_code)}</span> ${o.delivery_code_verified ? "(Verified)" : "(Share with rider upon arrival)"}</div>` : ""}
             <div style="margin-top:6px;">Items Paid Online: <strong>₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()}</strong></div>
             <div>Dispatch Fee: <strong>${Number(o.delivery_fee ?? 0) === 0 ? "Free" : "₦" + Number(o.delivery_fee).toLocaleString() + (o.delivery_fee_paid_on_delivery !== false ? " (Pay Rider on Delivery)" : " (Paid Online)")}</strong></div>
             <div style="margin-top:4px;font-weight:800;">Order Total: ₦${Number(o.total_amount ?? 0).toLocaleString()}</div>
@@ -833,6 +819,23 @@
         </div>
       `;
     }
+
+    document.addEventListener("click", (event) => {
+      const openBtn = event.target.closest("[data-open-slug]");
+      if (openBtn) {
+        openStore(openBtn.getAttribute("data-open-slug"));
+        return;
+      }
+      const addBtn = event.target.closest("[data-add-id]");
+      if (addBtn) {
+        addItem(addBtn.getAttribute("data-add-id"), addBtn.getAttribute("data-instant") === "true");
+        return;
+      }
+      const qtyBtn = event.target.closest("[data-qty-id]");
+      if (qtyBtn) {
+        updateQty(qtyBtn.getAttribute("data-qty-id"), Number(qtyBtn.getAttribute("data-delta")));
+      }
+    });
 
     renderPills();
     syncCart();

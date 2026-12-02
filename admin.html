@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.workers.dev; form-action 'self';">
   <title>Zelo Admin — Ado-Ekiti Operations</title>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="config.js"></script>
@@ -256,11 +257,11 @@
         const store = allStores.find(s => String(s.id) === String(o.vendor_id)) || {};
         const orderRef = String(o.id || "").slice(0, 8);
         const codeBadge = o.delivery_code_verified
-          ? `<span class="badge ok">Code Verified (${o.delivery_code || "----"})</span>`
-          : `<span class="badge warn">Code: ${o.delivery_code || "----"} (Unverified)</span>`;
+          ? `<span class="badge ok">Code Verified (${escapeHtml(o.delivery_code || "----")})</span>`
+          : `<span class="badge warn">Code: ${escapeHtml(o.delivery_code || "----")} (Unverified)</span>`;
 
-        const vendorText = `Zelo Order #${escapeHtml(orderRef)} for ${escapeHtml(store.name || "Store")}: ${o.items_summary || "Items"}. Buyer area: ${o.delivery_area || "Ado-Ekiti"}. Please confirm prep.`;
-          const riderText = `Zelo Pickup #${escapeHtml(orderRef)} via ${escapeHtml(o.courier_name || "3rd-Party Rider")} at ${escapeHtml(store.name || "Store")} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || o.delivery_zone || "Ado-Ekiti"}. Rider payout: ₦${o.delivery_fee || 0} (Paid upfront; nothing to collect from buyer).`;
+        const vendorText = `Zelo Order #${escapeHtml(orderRef)} for ${escapeHtml(store.name || "Store")}: ${escapeHtml(o.items_summary || "Items")}. Buyer area: ${escapeHtml(o.delivery_area || "Ado-Ekiti")}. Please confirm prep.`;
+          const riderText = `Zelo Pickup #${escapeHtml(orderRef)} via ${escapeHtml(o.courier_name || "3rd-Party Rider")} at ${escapeHtml(store.name || "Store")} (${escapeHtml(store.address || "Ado-Ekiti")}) -> Dropoff: ${escapeHtml(o.delivery_area || o.delivery_zone || "Ado-Ekiti")}. Rider payout: ₦${Number(o.delivery_fee || 0)} (Paid upfront; nothing to collect from buyer).`;
 
         return `
           <div class="order-item">
@@ -278,7 +279,7 @@
             </p>
             <p class="muted" style="margin:0;">
               Zone/Area: ${escapeHtml(o.delivery_zone || o.delivery_area || "—")} ·
-              Buyer phone: ${o.pii_redacted ? "🔒 Redacted (24h)" : (o.buyer_phone || "Not provided")}
+              Buyer phone: ${o.pii_redacted ? "🔒 Redacted (24h)" : escapeHtml(o.buyer_phone || "Not provided")}
             </p>
             <div class="row-actions">
               <a href="${waLink(store.phone || store.whatsapp_phone, vendorText)}" target="_blank" rel="noopener">
@@ -288,7 +289,7 @@
                 <button type="button" class="secondary small">WhatsApp Rider Dispatch</button>
               </a>
               ${!o.delivery_code_verified ? `
-                <button type="button" class="small" onclick="verifyAndDeliver('${o.id}', '${o.delivery_code || ""}')">
+                <button type="button" class="small" data-action="verify-deliver" data-order-id="${escapeHtml(o.id)}" data-code="${escapeHtml(o.delivery_code || "")}">
                   Verify Code & Mark Delivered
                 </button>
               ` : ""}
@@ -333,7 +334,7 @@
             <strong>${escapeHtml(s.name)}</strong>
             <div class="muted">${escapeHtml(s.address || "Ado-Ekiti")} · Status: ${s.is_active === false ? "Paused" : "Active"}</div>
           </div>
-          <button type="button" class="secondary small" onclick="toggleStore('${s.id}', ${s.is_active === false})">
+          <button type="button" class="secondary small" data-action="toggle-store" data-store-id="${escapeHtml(s.id)}" data-next="${s.is_active === false ? "true" : "false"}">
             ${s.is_active === false ? "Activate" : "Pause"}
           </button>
         </div>
@@ -369,6 +370,16 @@
 
     document.getElementById("refreshBtn").addEventListener("click", loadAll);
     statusFilter.addEventListener("change", renderOrders);
+
+    ordersList.addEventListener("click", (event) => {
+      const btn = event.target.closest('[data-action="verify-deliver"]');
+      if (btn) verifyAndDeliver(btn.getAttribute("data-order-id"), btn.getAttribute("data-code"));
+    });
+
+    storesList.addEventListener("click", (event) => {
+      const btn = event.target.closest('[data-action="toggle-store"]');
+      if (btn) toggleStore(btn.getAttribute("data-store-id"), btn.getAttribute("data-next") === "true");
+    });
 
     sb.auth.getSession().then(({ data }) => checkAdmin(data.session?.user || null));
   </script>
