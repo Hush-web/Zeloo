@@ -3,6 +3,20 @@ const ALLOWED_ORIGINS = new Set([
   "https://zeloo.zellong.workers.dev"
 ]);
 
+const PLATFORM_FEE_NAIRA = 300;
+const FOOD_CATEGORY_RE = /(food|meal|restaurant|kitchen|drink|beverage|snack|bakery|grocery)/i;
+const ZONE_FEES_NAIRA = {
+  "Ado-Ekiti Central": 500,
+  "Fajuyi / Okesa": 600,
+  "EKSU / Iworoko": 800,
+  "Adebayo / Basiri": 700,
+  "Nova / Ureje": 700
+};
+
+function getVendorFeeRate(category) {
+  return FOOD_CATEGORY_RE.test(String(category || "")) ? 0.15 : 0.10;
+}
+
 function getCorsHeaders(request) {
   const origin = request.headers.get("Origin") || "";
   const headers = {
@@ -71,6 +85,60 @@ function isValidBankCode(code) {
   return typeof code === "string" && /^[A-Za-z0-9_-]{2,20}$/.test(code.trim());
 }
 
+function randomFourDigitCode() {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return String(1000 + (buf[0] % 9000));
+}
+
+function randomOrderCode() {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return `ZLO-${1000 + (buf[0] % 9000)}`;
+}
+
+async function sha256Hex(text) {
+  const data = new TextEncoder().encode(text.toLowerCase().trim());
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function verifyPaystackTransaction(secretKey, reference, expectedAmountNaira) {
+  const psRes = await fetch(
+    `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        "Content-Type": "application/json"
+      }
+    }
+  );
+
+  const psData = await psRes.json();
+  const tx = psData?.data;
+
+  if (!psRes.ok || !psData?.status || tx?.status !== "success") {
+    return { verified: false, error: "Payment not verified" };
+  }
+
+  const paidNaira = Math.round((tx.amount || 0) / 100);
+  if (paidNaira < Number(expectedAmountNaira)) {
+    return {
+      verified: false,
+      error: "Paid amount does not match expected total"
+    };
+  }
+
+  return {
+    verified: true,
+    reference: tx.reference,
+    amountNaira: paidNaira,
+    paidAt: tx.paid_at
+  };
+}
+
 export default {
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
@@ -109,37 +177,16 @@ export default {
           return jsonResponse(request, { verified: false, error: "Invalid expected amount" }, 400);
         }
 
-        const psRes = await fetch(
-          `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
-          {
-            headers: {
-              Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`,
-              "Content-Type": "application/json"
-            }
-          }
+        const result = await verifyPaystackTransaction(
+          env.PAYSTACK_SECRET_KEY,
+          reference,
+          expectedAmountNaira ?? 0
         );
-
-        const psData = await psRes.json();
-        const tx = psData?.data;
-
-        if (!psRes.ok || !psData?.status || tx?.status !== "success") {
-          return jsonResponse(request, { verified: false, error: "Payment not verified" }, 400);
+        if (!result.verified) {
+          return jsonResponse(request, result, 400);
         }
 
-        const paidNaira = Math.round((tx.amount || 0) / 100);
-        if (expectedAmountNaira !== undefined && paidNaira < Number(expectedAmountNaira)) {
-          return jsonResponse(request, {
-            verified: false,
-            error: "Paid amount does not match expected total"
-          }, 400);
-        }
-
-        return jsonResponse(request, {
-          verified: true,
-          reference: tx.reference,
-          amountNaira: paidNaira,
-          paidAt: tx.paid_at
-        });
+        return jsonResponse(request, result);
       } catch (err) {
         console.error("verify-payment error:", err);
         return jsonResponse(request, { verified: false, error: "Verification service unavailable" }, 502);
@@ -160,12 +207,20 @@ export default {
         const accountNumber = typeof body?.accountNumber === "string" ? body.accountNumber.trim() : "";
         const percentageCharge = body?.percentageCharge;
 
-        if (businessName.length < 2 || businessName.length > 120 || !isValidBankCode(bankCode) || !isValidAccountNumber(accountNumber)) {
+        if (
+          businessName.length < 2 ||
+          businessName.length > 120 ||
+          !isValidBankCode(bankCode) ||
+          !isValidAccountNumber(accountNumber)
+        ) {
           return jsonResponse(request, { error: "Invalid business name, bank code, or 10-digit account number" }, 400);
         }
 
         const charge =
-          typeof percentageCharge === "number" && Number.isFinite(percentageCharge) && percentageCharge >= 0 && percentageCharge <= 50
+          typeof percentageCharge === "number" &&
+          Number.isFinite(percentageCharge) &&
+          percentageCharge >= 0 &&
+          percentageCharge <= 50
             ? percentageCharge
             : 10;
 
@@ -196,6 +251,164 @@ export default {
       } catch (err) {
         console.error("create-subaccount error:", err);
         return jsonResponse(request, { error: "Payout service unavailable" }, 502);
+      }
+    }
+
+    // 3. Server-Authoritative Checkout: Price & Category Fee from DB, Verify Paystack, Create Order
+    if (url.pathname === "/api/checkout" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        console.error("Missing Supabase secrets for checkout");
+        return jsonResponse(request, { error: "Checkout service misconfigured" }, 500);
+      }
+
+      try {
+        const body = await request.json();
+        const reference = typeof body?.reference === "string" ? body.reference.trim() : "";
+        const vendorId = typeof body?.vendorId === "string" ? body.vendorId.trim() : "";
+        const customerName = typeof body?.customerName === "string" ? body.customerName.trim() : "";
+        const customerPhone = typeof body?.customerPhone === "string" ? body.customerPhone.trim() : "";
+        const customerEmail = typeof body?.customerEmail === "string" ? body.customerEmail.trim() : "";
+        const deliveryZone = typeof body?.deliveryZone === "string" ? body.deliveryZone.trim() : "";
+        const deliveryAddress = typeof body?.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
+        const riderNote = typeof body?.riderNote === "string" ? body.riderNote.trim().slice(0, 300) : "";
+        const courierName = typeof body?.courierName === "string" && body.courierName.trim()
+          ? body.courierName.trim().slice(0, 80)
+          : "3rd-Party Rider";
+        const rawItems = Array.isArray(body?.items) ? body.items : [];
+
+        if (!isValidReference(reference) || !vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
+          return jsonResponse(request, { error: "Missing or invalid checkout fields" }, 400);
+        }
+
+        const qtyByProductId = new Map();
+        for (const item of rawItems) {
+          const pid = String(item?.id ?? "").trim();
+          const qty = Number(item?.qty ?? 0);
+          if (!pid || !Number.isInteger(qty) || qty <= 0 || qty > 50) {
+            return jsonResponse(request, { error: "Invalid cart item quantity" }, 400);
+          }
+          qtyByProductId.set(pid, (qtyByProductId.get(pid) || 0) + qty);
+        }
+
+        if (qtyByProductId.size === 0) {
+          return jsonResponse(request, { error: "Cart cannot be empty" }, 400);
+        }
+
+        const sbHeaders = {
+          apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+          Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          "Content-Type": "application/json"
+        };
+
+        // Verify vendor exists and is active
+        const vendorRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&is_active=eq.true&select=id,name,delivery_fee`,
+          { headers: sbHeaders }
+        );
+        const vendors = await vendorRes.json();
+        const vendor = Array.isArray(vendors) ? vendors[0] : null;
+        if (!vendorRes.ok || !vendor) {
+          return jsonResponse(request, { error: "Selected store is unavailable" }, 400);
+        }
+
+        // Fetch authoritative product prices and categories from DB
+        const idsParam = Array.from(qtyByProductId.keys()).map(id => `"${id.replaceAll('"', "")}"`).join(",");
+        const prodRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/products?id=in.(${encodeURIComponent(idsParam)})&vendor_id=eq.${encodeURIComponent(vendorId)}&in_stock=eq.true&select=id,name,price,category`,
+          { headers: sbHeaders }
+        );
+        const dbProducts = await prodRes.json();
+        if (!prodRes.ok || !Array.isArray(dbProducts) || dbProducts.length !== qtyByProductId.size) {
+          return jsonResponse(request, { error: "One or more items are unavailable or out of stock" }, 400);
+        }
+
+        let subtotal = 0;
+        let vendorCommissionNaira = 0;
+        const verifiedItems = dbProducts.map(p => {
+          const qty = qtyByProductId.get(String(p.id));
+          const unitPrice = Math.round(Number(p.price));
+          const lineTotal = unitPrice * qty;
+          const feeRate = getVendorFeeRate(p.category);
+          const lineCommission = Math.round(lineTotal * feeRate);
+
+          subtotal += lineTotal;
+          vendorCommissionNaira += lineCommission;
+
+          return {
+            id: p.id,
+            name: p.name,
+            category: p.category || "general",
+            price: unitPrice,
+            qty,
+            vendorFeeRate: feeRate,
+            vendorCommissionNaira: lineCommission
+          };
+        });
+
+        const vendorPayoutNaira = Math.max(0, subtotal - vendorCommissionNaira);
+        const deliveryFee = ZONE_FEES_NAIRA[deliveryZone] ?? Math.max(0, Math.round(Number(vendor.delivery_fee ?? 500)));
+        const totalAmount = subtotal + deliveryFee + PLATFORM_FEE_NAIRA;
+
+        const isSimulatedTest =
+          env.ALLOW_TEST_CHECKOUT === "true" && /^PSK_TEST_\d+$/.test(reference);
+
+        if (!isSimulatedTest) {
+          const verified = await verifyPaystackTransaction(env.PAYSTACK_SECRET_KEY, reference, totalAmount);
+          if (!verified.verified) {
+            return jsonResponse(request, { error: verified.error || "Payment verification failed" }, 400);
+          }
+        }
+
+        const orderCode = randomOrderCode();
+        const deliveryCode = randomFourDigitCode();
+        const emailHash = await sha256Hex(customerEmail);
+
+        const rpcRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/create_zelo_order`, {
+          method: "POST",
+          headers: sbHeaders,
+          body: JSON.stringify({
+            p_buyer_email_hash: emailHash,
+            p_courier_name: courierName,
+            p_customer_name: customerName,
+            p_customer_phone: customerPhone,
+            p_delivery_address: deliveryAddress,
+            p_delivery_code: deliveryCode,
+            p_delivery_fee: deliveryFee,
+            p_delivery_fee_paid_on_delivery: false,
+            p_delivery_zone: deliveryZone || "Ado-Ekiti Central",
+            p_items: verifiedItems,
+            p_order_code: orderCode,
+            p_paystack_ref: reference,
+            p_platform_fee: PLATFORM_FEE_NAIRA,
+            p_rider_note: riderNote,
+            p_subtotal: subtotal,
+            p_total_amount: totalAmount,
+            p_vendor_id: vendorId
+          })
+        });
+
+        if (!rpcRes.ok) {
+          const rpcErr = await rpcRes.text();
+          console.error("create_zelo_order RPC failed:", rpcRes.status, rpcErr);
+          return jsonResponse(request, { error: "Could not record order" }, 500);
+        }
+
+        return jsonResponse(request, {
+          ok: true,
+          orderCode,
+          deliveryCode,
+          subtotal,
+          deliveryFee,
+          platformFee: PLATFORM_FEE_NAIRA,
+          vendorCommissionNaira,
+          vendorPayoutNaira,
+          totalAmount,
+          courierName,
+          vendorName: vendor.name
+        });
+      } catch (err) {
+        console.error("checkout error:", err);
+        return jsonResponse(request, { error: "Checkout service unavailable" }, 502);
       }
     }
 
