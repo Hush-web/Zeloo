@@ -106,13 +106,37 @@ function serviceHeaders(env) {
   };
 }
 
-function publicHeaders(env) {
-  const key = env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+function keyHeaders(key) {
   return {
     apikey: key,
     Authorization: `Bearer ${key}`,
     "Content-Type": "application/json"
   };
+}
+
+async function trackOrder(env, orderCode, emailHash) {
+  const keys = [];
+  if (env.SUPABASE_SERVICE_ROLE_KEY) keys.push(env.SUPABASE_SERVICE_ROLE_KEY);
+  if (env.SUPABASE_ANON_KEY && env.SUPABASE_ANON_KEY !== env.SUPABASE_SERVICE_ROLE_KEY) {
+    keys.push(env.SUPABASE_ANON_KEY);
+  }
+
+  let lastStatus = 0;
+  let lastBody = "";
+  for (const key of keys) {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/track_zelo_order`, {
+      method: "POST",
+      headers: keyHeaders(key),
+      body: JSON.stringify({ p_order_code: orderCode, p_buyer_email_hash: emailHash })
+    });
+    if (res.ok) return res;
+    lastStatus = res.status;
+    lastBody = await res.text();
+    if (res.status !== 401 && res.status !== 403) break;
+  }
+
+  console.error("track_zelo_order failed:", lastStatus, lastBody);
+  return null;
 }
 
 async function isAdminUser(env, user) {
@@ -345,14 +369,9 @@ export default {
         }
 
         const emailHash = await sha256Hex(email);
-        const trackRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/track_zelo_order`, {
-          method: "POST",
-          headers: publicHeaders(env),
-          body: JSON.stringify({ p_order_code: orderCode, p_buyer_email_hash: emailHash })
-        });
+        const trackRes = await trackOrder(env, orderCode, emailHash);
 
-        if (!trackRes.ok) {
-          console.error("track_zelo_order failed:", trackRes.status, await trackRes.text());
+        if (!trackRes) {
           return jsonResponse(request, { error: "Could not load order" }, 502);
         }
 
