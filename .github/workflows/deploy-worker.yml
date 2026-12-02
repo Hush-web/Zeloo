@@ -24,7 +24,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || vars.CLOUDFLARE_API_TOKEN }}
         run: |
-          curl --fail-with-body -sS \
+          curl --fail-with-body -sS --retry 3 --retry-delay 2 \
             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
             https://api.cloudflare.com/client/v4/user/tokens/verify
 
@@ -33,7 +33,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || vars.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          curl --fail-with-body -sS -X PUT \
+          curl --fail-with-body -sS --retry 3 --retry-delay 2 -X PUT \
             "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/zelo-api" \
             -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             -F 'metadata={"main_module":"worker.js","compatibility_date":"2026-12-02"};type=application/json' \
@@ -44,7 +44,7 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || vars.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          curl --fail-with-body -sS -X PUT \
+          curl --fail-with-body -sS --retry 3 --retry-delay 2 -X PUT \
             "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/zelo-api/schedules" \
             -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             -H 'Content-Type: application/json' \
@@ -56,7 +56,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           node scripts/build-frontend.mjs . frontend-worker.mjs
-          curl --fail-with-body -sS -X PUT \
+          curl --fail-with-body -sS --retry 3 --retry-delay 2 -X PUT \
             "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/zeloo" \
             -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
             -F 'metadata={"main_module":"frontend-worker.mjs","compatibility_date":"2026-12-02"};type=application/json' \
