@@ -221,7 +221,7 @@
     async function loadAll() {
       const [ordersRes, storesRes] = await Promise.all([
         sb.from("orders").select("*").order("created_at", { ascending: false }),
-        sb.from("stores").select("*")
+        sb.from("vendors").select("*")
       ]);
 
       allOrders = ordersRes.data || [];
@@ -245,7 +245,7 @@
       }
 
       ordersList.innerHTML = rows.map(o => {
-        const store = allStores.find(s => s.id === o.store_id) || {};
+        const store = allStores.find(s => String(s.id) === String(o.vendor_id)) || {};
         const orderRef = String(o.id || "").slice(0, 8);
         const codeBadge = o.delivery_code_verified
           ? `<span class="badge ok">Code Verified (${o.delivery_code || "----"})</span>`
@@ -333,7 +333,7 @@
     }
 
     window.toggleStore = async function(storeId, nextActive) {
-      const { error } = await sb.from("stores").update({ is_active: nextActive }).eq("id", storeId);
+      const { error } = await sb.from("vendors").update({ is_active: nextActive }).eq("id", storeId);
       if (error) {
         alert("Store update failed: " + error.message);
         return;
