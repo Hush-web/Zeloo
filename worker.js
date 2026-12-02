@@ -106,6 +106,15 @@ function serviceHeaders(env) {
   };
 }
 
+function publicHeaders(env) {
+  const key = env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+  return {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    "Content-Type": "application/json"
+  };
+}
+
 async function isAdminUser(env, user) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !user?.id) return false;
   const res = await fetch(
@@ -319,7 +328,7 @@ export default {
 
     // 2b. Buyer order tracking (strips the delivery code before returning)
     if (url.pathname === "/api/track" && request.method === "POST") {
-      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+      if (!env.SUPABASE_URL || !(env.SUPABASE_ANON_KEY || env.SUPABASE_SERVICE_ROLE_KEY)) {
         return jsonResponse(request, { error: "Tracking service misconfigured" }, 500);
       }
 
@@ -338,7 +347,7 @@ export default {
         const emailHash = await sha256Hex(email);
         const trackRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/track_zelo_order`, {
           method: "POST",
-          headers: serviceHeaders(env),
+          headers: publicHeaders(env),
           body: JSON.stringify({ p_order_code: orderCode, p_buyer_email_hash: emailHash })
         });
 
