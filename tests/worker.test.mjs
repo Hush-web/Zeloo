@@ -139,6 +139,7 @@ await withFetch(
 
 // Checkout creates a six-digit order code and a hashed six-digit delivery code
 let rpcBody = null;
+let settlementPatchBody = null;
 await withFetch(
   async (url, opts = {}) => {
     const s = String(url);
@@ -146,7 +147,13 @@ await withFetch(
     if (s.includes("/rest/v1/products")) return json([product]);
     if (s.includes("api.paystack.co"))
       return json({ status: true, data: { status: "success", currency: "NGN", amount: 1000000, reference: "PSK123456" } });
-    if (s.includes("/rest/v1/orders?paystack_ref=")) return json([]);
+    if (s.includes("/rest/v1/orders?paystack_ref=")) {
+      if (opts.method === "PATCH") {
+        settlementPatchBody = JSON.parse(opts.body);
+        return new Response(null, { status: 204 });
+      }
+      return json([]);
+    }
     if (s.includes("/rpc/create_zelo_order")) {
       rpcBody = JSON.parse(opts.body);
       return json({});
@@ -163,6 +170,14 @@ await withFetch(
     check(
       "stored hash is not the plaintext code",
       rpcBody?.p_delivery_code !== body.deliveryCode
+    );
+    check(
+      "checkout persists vendor commission and payable",
+      settlementPatchBody?.vendor_commission === 150 &&
+        settlementPatchBody?.vendor_payable === 850 &&
+        settlementPatchBody?.payout_status === "pending" &&
+        settlementPatchBody?.rider_payout_status === "pending",
+      JSON.stringify(settlementPatchBody)
     );
   }
 );

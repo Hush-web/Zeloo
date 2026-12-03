@@ -768,6 +768,33 @@ export default {
           return jsonResponse(request, { error: "Could not record order" }, 500);
         }
 
+        // Persist the vendor settlement alongside the order. The database also
+        // derives these values from items, but writing them here makes the
+        // commission/payable explicit and keeps the admin payout list accurate
+        // even if the trigger migration has not been applied yet.
+        try {
+          const settlementRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}`,
+            {
+              method: "PATCH",
+              headers: { ...sbHeaders, Prefer: "return=minimal" },
+              body: JSON.stringify({
+                vendor_commission: vendorCommissionNaira,
+                vendor_payable: vendorPayoutNaira,
+                payout_status: "pending",
+                rider_payout_status: "pending"
+              })
+            }
+          );
+          if (!settlementRes.ok) {
+            console.error("order settlement patch failed:", settlementRes.status);
+          }
+        } catch (settlementErr) {
+          // Never fail a paid checkout because the optional settlement write
+          // failed; the migration trigger and admin derivation are fallbacks.
+          console.error("order settlement patch error:", settlementErr);
+        }
+
         return jsonResponse(request, {
           ok: true,
           orderCode,

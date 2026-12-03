@@ -8,6 +8,8 @@ const adminEmail = document.getElementById("adminEmail");
 const loginMsg = document.getElementById("loginMsg");
 const ordersList = document.getElementById("ordersList");
 const storesList = document.getElementById("storesList");
+const vendorPayoutsList = document.getElementById("vendorPayoutsList");
+const riderPayoutsList = document.getElementById("riderPayoutsList");
 function escapeHtml(v) {
   return String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -21,6 +23,10 @@ const statusFilter = document.getElementById("statusFilter");
 let allOrders = [];
 let allStores = [];
 let pendingVerify = null;
+let settlementSchemaReady = true;
+
+const ORDER_COLUMNS = "id,vendor_id,order_code,dispatch_status,items,delivery_zone,courier_name,subtotal,total_amount,delivery_fee,buyer_name,buyer_phone,delivery_address,delivery_note,rider_info,pii_redacted,delivery_code_verified,created_at";
+const SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone,rider_payout_status,rider_payout_date";
 
 function waLink(phone, text) {
   const clean = (phone || "").replace(/\D/g, "");
@@ -32,6 +38,117 @@ function itemsSummary(order) {
   const items = Array.isArray(order?.items) ? order.items : [];
   if (items.length === 0) return "Items";
   return items.map(i => `${i.qty ?? 1}× ${i.name ?? "Item"}`).join(", ");
+}
+
+function toNaira(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function deriveVendorCommission(order) {
+  const items = Array.isArray(order?.items) ? order.items : [];
+  return items.reduce((sum, item) => {
+    if (item?.vendorCommissionNaira !== null && item?.vendorCommissionNaira !== undefined) {
+      return sum + toNaira(item.vendorCommissionNaira);
+    }
+    const lineTotal = toNaira(item?.price) * (toNaira(item?.qty) || 1);
+    const rate = /food|meal|restaurant|kitchen|shawarma|snack|bakery/i.test(String(item?.category || ""))
+      ? 0.15
+      : 0.10;
+    return sum + Math.round(lineTotal * rate);
+  }, 0);
+}
+
+function orderVendorPayable(order) {
+  const stored = toNaira(order?.vendor_payable);
+  if (order?.vendor_payable !== null && order?.vendor_payable !== undefined && stored > 0) {
+    return stored;
+  }
+  return Math.max(0, toNaira(order?.subtotal) - deriveVendorCommission(order));
+}
+
+function riderNameFor(order) {
+  const direct = String(order?.rider_name || "").trim();
+  if (direct) return direct;
+  const legacy = String(order?.rider_info || "").trim();
+  return legacy.replace(/\s*[-–|]?\s*\+?\d[\d\s-]{6,}\d\s*$/, "").trim() || legacy || "Unassigned rider";
+}
+
+function riderPhoneFor(order) {
+  const direct = String(order?.rider_phone || "").trim();
+  if (direct) return direct;
+  const match = String(order?.rider_info || "").match(/(\+?\d[\d\s-]{6,}\d)/);
+  return match ? match[1].replace(/[^\d+]/g, "") : "";
+}
+
+function buildVendorPayoutGroups() {
+  const groups = new Map();
+  for (const order of allOrders) {
+    if ((order.dispatch_status || "") !== "delivered") continue;
+    if ((order.payout_status || "pending") === "paid") continue;
+    if (!order.vendor_id) continue;
+
+    const payable = orderVendorPayable(order);
+    const group = groups.get(order.vendor_id) || {
+      vendorId: order.vendor_id,
+      orders: [],
+      total: 0,
+      subtotal: 0,
+      commission: 0
+    };
+    group.orders.push(order);
+    group.total += payable;
+    group.subtotal += toNaira(order.subtotal);
+    group.commission += Math.max(0, toNaira(order.subtotal) - payable);
+    groups.set(order.vendor_id, group);
+  }
+  return Array.from(groups.values()).sort((a, b) => b.total - a.total);
+}
+
+function buildRiderPayoutGroups() {
+  const groups = new Map();
+  for (const order of allOrders) {
+    if ((order.dispatch_status || "") !== "delivered") continue;
+    if ((order.rider_payout_status || "pending") === "paid") continue;
+
+    const phone = riderPhoneFor(order);
+    const name = riderNameFor(order);
+    const key = phone ? `phone:${phone.replace(/[^\d+]/g, "")}` : `name:${name.toLowerCase()}`;
+    const group = groups.get(key) || {
+      key,
+      name,
+      phone,
+      orders: [],
+      total: 0
+    };
+    group.orders.push(order);
+    group.total += toNaira(order.delivery_fee);
+    groups.set(key, group);
+  }
+  return Array.from(groups.values()).sort((a, b) => b.total - a.total);
+}
+
+function showReceipt({ boxId, textId, linkId, text, phone }) {
+  const box = document.getElementById(boxId);
+  const textarea = document.getElementById(textId);
+  const link = document.getElementById(linkId);
+  textarea.value = text;
+  link.href = waLink(phone, text);
+  box.classList.remove("hidden");
+  box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function copyReceipt(textId) {
+  const textarea = document.getElementById(textId);
+  try {
+    await navigator.clipboard.writeText(textarea.value);
+    alert("Receipt copied. Paste it into WhatsApp.");
+  } catch {
+    textarea.focus();
+    textarea.select();
+    document.execCommand("copy");
+    alert("Receipt copied. Paste it into WhatsApp.");
+  }
 }
 
 async function getFreshAccessToken(forceRefresh = false) {
@@ -142,13 +259,35 @@ async function checkAdmin(user) {
   }
 }
 
+async function fetchAdminOrders() {
+  const full = await sb
+    .from("orders")
+    .select(`${ORDER_COLUMNS},${SETTLEMENT_COLUMNS}`)
+    .order("created_at", { ascending: false });
+
+  if (!full.error) {
+    settlementSchemaReady = true;
+    return full;
+  }
+
+  // If the manual-payout migration has not been applied yet, the settlement
+  // columns do not exist and PostgREST rejects the whole select. Fall back to
+  // the original order columns so the dashboard keeps working.
+  console.error("Settlement columns unavailable, using fallback order query:", full.error);
+  settlementSchemaReady = false;
+  return sb
+    .from("orders")
+    .select(ORDER_COLUMNS)
+    .order("created_at", { ascending: false });
+}
+
 async function loadAll() {
   // Only select columns that exist in the live schema. The old query asked
   // for orders.status / items_summary / delivery_area / items_total, which do
   // not exist, so PostgREST rejected the whole request and the dashboard
   // silently showed 0 orders.
   const [ordersRes, storesRes] = await Promise.all([
-    sb.from("orders").select("id,vendor_id,order_code,dispatch_status,items,delivery_zone,courier_name,subtotal,total_amount,delivery_fee,buyer_name,buyer_phone,delivery_address,delivery_note,rider_info,pii_redacted,delivery_code_verified,created_at").order("created_at", { ascending: false }),
+    fetchAdminOrders(),
     sb.from("vendors").select("*")
   ]);
 
@@ -179,6 +318,8 @@ async function loadAll() {
   } else {
     renderStores();
   }
+
+  renderPayouts();
 }
 
 function renderOrders() {
@@ -208,7 +349,7 @@ function renderOrders() {
       : `<span class="badge warn">Delivery code pending</span>`;
 
     const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${itemsText}. Buyer area: ${o.delivery_zone || "Ado-Ekiti"}. Please confirm prep.`;
-    const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_zone || "Ado-Ekiti"}. Rider payout: ₦${Number(o.delivery_fee || 0)} (Paid upfront; nothing to collect from buyer).`;
+    const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_zone || "Ado-Ekiti"}. Rider fee collected: ₦${Number(o.delivery_fee || 0)} (Zelo owes rider; nothing to collect from buyer).`;
 
     return `
       <div class="order-item">
@@ -222,13 +363,28 @@ function renderOrders() {
         <p class="muted" style="margin:8px 0 4px;">${escapeHtml(itemsText)}</p>
         <p class="muted" style="margin:0 0 4px;">
           Items: <strong>₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()}</strong> ·
+          Vendor payable: <strong>₦${orderVendorPayable(o).toLocaleString()}</strong> ·
           Courier: <strong>${escapeHtml(o.courier_name || "3rd-Party Rider")}</strong> ·
-          Rider payout (prepaid): <strong>₦${Number(o.delivery_fee ?? 0).toLocaleString()}</strong> · Platform fee: <strong>₦300</strong>
+          Rider fee collected: <strong>₦${Number(o.delivery_fee ?? 0).toLocaleString()}</strong> (Zelo owes rider)
         </p>
         <p class="muted" style="margin:0;">
           Zone/Area: ${escapeHtml(o.delivery_zone || "—")} ·
+          Rider: ${escapeHtml(riderNameFor(o))}${riderPhoneFor(o) ? ` (${escapeHtml(riderPhoneFor(o))})` : ""} ·
           Buyer phone: ${o.pii_redacted ? "🔒 Redacted (24h)" : escapeHtml(o.buyer_phone || "Not provided")}
         </p>
+        <div class="row-actions" style="align-items:flex-end;">
+          <div style="flex:1;min-width:150px;">
+            <label class="muted" style="display:block;margin-bottom:4px;">Rider name</label>
+            <input type="text" id="admin_rider_name_${escapeHtml(o.id)}" value="${escapeHtml(o.rider_name || "")}" placeholder="e.g. Musa">
+          </div>
+          <div style="flex:1;min-width:150px;">
+            <label class="muted" style="display:block;margin-bottom:4px;">Rider phone</label>
+            <input type="tel" id="admin_rider_phone_${escapeHtml(o.id)}" value="${escapeHtml(o.rider_phone || "")}" placeholder="e.g. 08031234567">
+          </div>
+          <button type="button" class="secondary small" data-action="save-rider" data-order-id="${escapeHtml(o.id)}">
+            Save rider
+          </button>
+        </div>
         <div class="row-actions">
           <a href="${escapeHtml(waLink(store.phone || store.whatsapp_phone, vendorText))}" target="_blank" rel="noopener">
             <button type="button" class="secondary small">WhatsApp Vendor</button>
@@ -245,6 +401,44 @@ function renderOrders() {
       </div>
     `;
   }).join("");
+}
+
+async function saveAdminRider(orderId) {
+  const name = document.getElementById("admin_rider_name_" + orderId).value.trim();
+  const phone = document.getElementById("admin_rider_phone_" + orderId).value.trim();
+  const cleanPhone = phone.replace(/[\s-]/g, "");
+
+  if (!name && !phone) {
+    alert("Enter the rider's name or phone number.");
+    return;
+  }
+  if (phone && !/^\+?\d{7,15}$/.test(cleanPhone)) {
+    alert("Enter a valid rider phone number.");
+    return;
+  }
+
+  const token = await getFreshAccessToken();
+  if (!token) {
+    alert("Your session expired. Please sign in again.");
+    return;
+  }
+
+  const legacyInfo = [name, cleanPhone].filter(Boolean).join(" - ");
+  const { error } = await sb
+    .from("orders")
+    .update({
+      rider_name: name || null,
+      rider_phone: cleanPhone || null,
+      rider_info: legacyInfo || null
+    })
+    .eq("id", orderId);
+
+  if (error) {
+    alert("Could not save rider details: " + error.message);
+    return;
+  }
+
+  await loadAll();
 }
 
 window.verifyAndDeliver = async function(orderId) {
@@ -302,6 +496,149 @@ function renderStores() {
   }).join("");
 }
 
+function renderPayouts() {
+  renderVendorPayouts();
+  renderRiderPayouts();
+}
+
+function renderVendorPayouts() {
+  if (!settlementSchemaReady) {
+    vendorPayoutsList.innerHTML = `<p class="muted">Run <code>supabase/migrations/20261204_manual_payouts.sql</code> to enable vendor balances and payouts.</p>`;
+    return;
+  }
+
+  const groups = buildVendorPayoutGroups();
+  if (!groups.length) {
+    vendorPayoutsList.innerHTML = `<p class="muted">No pending vendor payouts. Every delivered order is settled.</p>`;
+    return;
+  }
+
+  vendorPayoutsList.innerHTML = groups.map(group => {
+    const store = allStores.find(s => String(s.id) === String(group.vendorId)) || {};
+    const bank = store.payout_bank || "Bank not set";
+    const acctName = store.payout_acct_name || "Account name missing";
+    const last4 = store.payout_acct_last4 ? `****${store.payout_acct_last4}` : "****----";
+    return `
+      <div class="order-item" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;">
+        <div>
+          <strong>${escapeHtml(store.name || "Vendor")}</strong>
+          <div class="muted">${escapeHtml(bank)} · ${escapeHtml(acctName)} · ${escapeHtml(last4)}</div>
+          <div class="muted">${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"} · commission ₦${group.commission.toLocaleString()}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:1.15rem;font-weight:800;">₦${group.total.toLocaleString()}</div>
+          <button type="button" class="small" data-action="pay-vendor" data-vendor-id="${escapeHtml(group.vendorId)}">
+            Mark as Paid
+          </button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderRiderPayouts() {
+  if (!settlementSchemaReady) {
+    riderPayoutsList.innerHTML = `<p class="muted">Run <code>supabase/migrations/20261204_manual_payouts.sql</code> to enable rider settlements.</p>`;
+    return;
+  }
+
+  const groups = buildRiderPayoutGroups();
+  if (!groups.length) {
+    riderPayoutsList.innerHTML = `<p class="muted">No pending rider settlements. Every delivered order is settled.</p>`;
+    return;
+  }
+
+  riderPayoutsList.innerHTML = groups.map(group => `
+    <div class="order-item" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;">
+      <div>
+        <strong>${escapeHtml(group.name)}</strong>
+        <div class="muted">${group.phone ? escapeHtml(group.phone) : "Phone not provided"}</div>
+        <div class="muted">${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}</div>
+      </div>
+      <div style="text-align:right;">
+        <div style="font-size:1.15rem;font-weight:800;">₦${group.total.toLocaleString()}</div>
+        <button type="button" class="small" data-action="pay-rider" data-rider-key="${escapeHtml(group.key)}">
+          Mark as Paid
+        </button>
+      </div>
+    </div>
+  `).join("");
+}
+
+async function markVendorPaid(vendorId) {
+  const group = buildVendorPayoutGroups().find(g => String(g.vendorId) === String(vendorId));
+  if (!group) return;
+
+  const store = allStores.find(s => String(s.id) === String(group.vendorId)) || {};
+  const amount = group.total;
+  const vendorLabel = store.name || "this vendor";
+  if (!confirm(`Mark ₦${amount.toLocaleString()} as paid to ${vendorLabel}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
+    return;
+  }
+
+  const token = await getFreshAccessToken();
+  if (!token) {
+    alert("Your session expired. Please sign in again.");
+    return;
+  }
+
+  const { error } = await sb
+    .from("orders")
+    .update({ payout_status: "paid", payout_date: new Date().toISOString() })
+    .in("id", group.orders.map(o => o.id));
+
+  if (error) {
+    alert("Could not mark vendor payout as paid: " + error.message);
+    return;
+  }
+
+  const text = `Zelo Payout Receipt: Hi ${vendorLabel}, we have just sent ₦${amount.toLocaleString()} to your ${store.payout_bank || "bank"} account. This covers ${group.orders.length} orders after Zelo commission. Thank you!`;
+  await loadAll();
+  showReceipt({
+    boxId: "vendorReceiptBox",
+    textId: "vendorReceiptText",
+    linkId: "vendorReceiptWa",
+    text,
+    phone: store.whatsapp_phone || store.phone || ""
+  });
+}
+
+async function markRiderPaid(riderKey) {
+  const group = buildRiderPayoutGroups().find(g => g.key === riderKey);
+  if (!group) return;
+
+  const amount = group.total;
+  if (!confirm(`Mark ₦${amount.toLocaleString()} as paid to ${group.name}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
+    return;
+  }
+
+  const token = await getFreshAccessToken();
+  if (!token) {
+    alert("Your session expired. Please sign in again.");
+    return;
+  }
+
+  const { error } = await sb
+    .from("orders")
+    .update({ rider_payout_status: "paid", rider_payout_date: new Date().toISOString() })
+    .in("id", group.orders.map(o => o.id));
+
+  if (error) {
+    alert("Could not mark rider settlement as paid: " + error.message);
+    return;
+  }
+
+  const text = `Zelo Dispatch Receipt: Hi ${group.name}, we have transferred ₦${amount.toLocaleString()} to you for recent deliveries. Thank you!`;
+  await loadAll();
+  showReceipt({
+    boxId: "riderReceiptBox",
+    textId: "riderReceiptText",
+    linkId: "riderReceiptWa",
+    text,
+    phone: group.phone
+  });
+}
+
 window.toggleStore = async function(storeId, nextActive) {
   const store = allStores.find(s => String(s.id) === String(storeId));
   if (nextActive && store && !store.paystack_subaccount_code) {
@@ -338,14 +675,35 @@ document.getElementById("refreshBtn").addEventListener("click", loadAll);
 statusFilter.addEventListener("change", renderOrders);
 
 ordersList.addEventListener("click", (event) => {
-  const btn = event.target.closest('[data-action="verify-deliver"]');
-  if (btn) verifyAndDeliver(btn.getAttribute("data-order-id"));
+  const verifyBtn = event.target.closest('[data-action="verify-deliver"]');
+  if (verifyBtn) {
+    verifyAndDeliver(verifyBtn.getAttribute("data-order-id"));
+    return;
+  }
+
+  const riderBtn = event.target.closest('[data-action="save-rider"]');
+  if (riderBtn) {
+    saveAdminRider(riderBtn.getAttribute("data-order-id"));
+  }
 });
 
 storesList.addEventListener("click", (event) => {
   const btn = event.target.closest('[data-action="toggle-store"]');
   if (btn) toggleStore(btn.getAttribute("data-store-id"), btn.getAttribute("data-next") === "true");
 });
+
+vendorPayoutsList.addEventListener("click", (event) => {
+  const btn = event.target.closest('[data-action="pay-vendor"]');
+  if (btn) markVendorPaid(btn.getAttribute("data-vendor-id"));
+});
+
+riderPayoutsList.addEventListener("click", (event) => {
+  const btn = event.target.closest('[data-action="pay-rider"]');
+  if (btn) markRiderPaid(btn.getAttribute("data-rider-key"));
+});
+
+document.getElementById("copyVendorReceipt").addEventListener("click", () => copyReceipt("vendorReceiptText"));
+document.getElementById("copyRiderReceipt").addEventListener("click", () => copyReceipt("riderReceiptText"));
 
 (async () => {
   const token = await getFreshAccessToken();

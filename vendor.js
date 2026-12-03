@@ -350,11 +350,33 @@ async function deleteProduct(id) {
 
 async function loadMyOrders() {
   if (!myVendor) return;
-  const { data } = await db.from("orders").select("id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at").eq("vendor_id", myVendor.id).order("created_at", { ascending: false });
+  const baseColumns = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
+  let { data, error } = await db
+    .from("orders")
+    .select(`${baseColumns},rider_name,rider_phone`)
+    .eq("vendor_id", myVendor.id)
+    .order("created_at", { ascending: false });
+
+  // Keep the orders tab usable before the manual-payout migration is applied.
+  if (error) {
+    const fallback = await db
+      .from("orders")
+      .select(baseColumns)
+      .eq("vendor_id", myVendor.id)
+      .order("created_at", { ascending: false });
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  const pane = document.getElementById("paneOrders");
+  if (error) {
+    pane.innerHTML = `<div class="card muted">Could not load orders: ${escapeHtml(error.message)}</div>`;
+    return;
+  }
+
   myOrders = data || [];
   document.getElementById("vOrderCount").textContent = myOrders.length;
 
-  const pane = document.getElementById("paneOrders");
   if (myOrders.length === 0) {
     pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${escapeHtml(myVendor.name)} yet.</div>`;
     return;
@@ -372,7 +394,7 @@ async function loadMyOrders() {
       return `
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <strong>${escapeHtml(o.order_code)} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Payout ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Paid Upfront)</strong>
+          <strong>${escapeHtml(o.order_code)} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Fee Collected: ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Zelo owes Rider)</strong>
           <span class="badge">${escapeHtml((o.dispatch_status || "paid").replaceAll("_", " "))}</span>
       </div>
       <div style="font-size:12px;margin-bottom:6px;">
@@ -385,10 +407,14 @@ async function loadMyOrders() {
       </div>
 
       <label class="lbl" style="margin-top:0;">3rd-Party Rider Details (Optional)</label>
+      <label class="lbl">Rider Name</label>
+      <input type="text" id="rider_name_${safeId}" class="field" style="padding:8px;margin-bottom:6px;" value="${escapeHtml(o.rider_name || "")}" placeholder="e.g. Musa">
+      <label class="lbl">Rider Phone Number</label>
       <div style="display:flex;gap:6px;margin-bottom:8px;">
-          <input type="text" id="rider_${safeId}" class="field" style="padding:8px;" value="${escapeHtml(o.rider_info || "")}" placeholder="e.g. Dispatch Rider Musa - 0803...">
-          <button class="pill-btn" data-action="save-rider" data-order-id="${safeId}">Save</button>
+          <input type="tel" id="rider_phone_${safeId}" class="field" style="padding:8px;" value="${escapeHtml(o.rider_phone || "")}" placeholder="e.g. 08031234567">
+          <button class="pill-btn" data-action="save-rider" data-order-id="${safeId}">Save Rider</button>
       </div>
+      ${!o.rider_name && !o.rider_phone && o.rider_info ? `<div class="muted" style="margin-bottom:8px;">Saved legacy rider info: ${escapeHtml(o.rider_info)}</div>` : ""}
 
       <label class="lbl">Update Fulfillment & 3rd-Party Dispatch Status</label>
         <select class="field" style="padding:9px;" data-action="update-status" data-order-id="${safeId}">
@@ -404,10 +430,39 @@ async function loadMyOrders() {
 }
 
 async function saveRider(orderId) {
-  const info = document.getElementById("rider_" + orderId).value.trim();
-    const { error } = await db.from("orders").update({ rider_info: info }).eq("id", orderId);
-    if (error) return alert("Could not update rider info: " + error.message);
-  alert("3rd-party rider info updated for buyer tracking!");
+  const name = document.getElementById("rider_name_" + orderId).value.trim();
+  const phone = document.getElementById("rider_phone_" + orderId).value.trim();
+  const cleanPhone = phone.replace(/[\s-]/g, "");
+
+  if (!name && !phone) {
+    return alert("Enter the rider's name or phone number.");
+  }
+  if (phone && !/^\+?\d{7,15}$/.test(cleanPhone)) {
+    return alert("Enter a valid rider phone number.");
+  }
+
+  const token = await getFreshAccessToken();
+  if (!token) {
+    alert("Your session expired. Please sign in again.");
+    await signOut();
+    return;
+  }
+
+  // Keep rider_info populated for the buyer tracking page, while also storing
+  // the structured fields used by the admin rider-settlement list.
+  const legacyInfo = [name, cleanPhone].filter(Boolean).join(" - ");
+  const { error } = await db
+    .from("orders")
+    .update({
+      rider_name: name || null,
+      rider_phone: cleanPhone || null,
+      rider_info: legacyInfo || null
+    })
+    .eq("id", orderId);
+
+  if (error) return alert("Could not update rider info: " + error.message);
+  alert("Rider details updated for buyer tracking and settlement.");
+  await loadMyOrders();
 }
 
 async function updateStatus(orderId, status) {

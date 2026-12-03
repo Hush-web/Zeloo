@@ -55,17 +55,18 @@
     }
     .stat-label { color: var(--muted); font-size: 0.8rem; }
     .stat-val { font-size: 1.4rem; font-weight: 700; margin-top: 4px; }
-    input, select, button {
+    input, select, textarea, button {
       font: inherit;
       border-radius: 8px;
       border: 1px solid var(--border);
       padding: 9px 12px;
     }
-    input, select {
+    input, select, textarea {
       background: var(--panel-2);
       color: var(--text);
       width: 100%;
     }
+    textarea { resize: vertical; min-height: 90px; }
     button {
       background: var(--accent);
       color: #111;
@@ -159,6 +160,46 @@
           </div>
         </div>
         <div id="ordersList" class="muted">Loading orders...</div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Vendor Balances &amp; Payouts</h3>
+        <p class="muted" style="margin-top:0;">
+          Delivered orders whose vendor payout is still pending. Zelo holds the funds,
+          so pay the vendor manually and mark the batch as paid.
+        </p>
+        <div id="vendorPayoutsList" class="muted">Loading vendor balances...</div>
+
+        <div id="vendorReceiptBox" class="hidden" style="margin-top:12px;padding:12px;border:1px dashed var(--accent);border-radius:10px;background:var(--panel-2);">
+          <label class="muted" style="display:block;margin-bottom:6px;">Vendor payout receipt</label>
+          <textarea id="vendorReceiptText" readonly></textarea>
+          <div class="row-actions">
+            <button type="button" class="secondary small" id="copyVendorReceipt">Copy receipt</button>
+            <a id="vendorReceiptWa" target="_blank" rel="noopener">
+              <button type="button" class="small">Open WhatsApp</button>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Rider Settlements</h3>
+        <p class="muted" style="margin-top:0;">
+          Delivered orders whose rider fee has not been remitted. Zelo collected the
+          delivery fee upfront, so pay the rider manually and mark the batch as paid.
+        </p>
+        <div id="riderPayoutsList" class="muted">Loading rider balances...</div>
+
+        <div id="riderReceiptBox" class="hidden" style="margin-top:12px;padding:12px;border:1px dashed var(--accent);border-radius:10px;background:var(--panel-2);">
+          <label class="muted" style="display:block;margin-bottom:6px;">Rider dispatch receipt</label>
+          <textarea id="riderReceiptText" readonly></textarea>
+          <div class="row-actions">
+            <button type="button" class="secondary small" id="copyRiderReceipt">Copy receipt</button>
+            <a id="riderReceiptWa" target="_blank" rel="noopener">
+              <button type="button" class="small">Open WhatsApp</button>
+            </a>
+          </div>
+        </div>
       </div>
 
       <div class="card">
