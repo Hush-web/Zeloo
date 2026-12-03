@@ -575,7 +575,9 @@ export default {
         const baseZoneFee = vendorZone && vendorZone === deliveryZone.trim().toLowerCase()
           ? Math.max(600, zoneBase - 200)
           : zoneBase;
-        const deliveryFee = Math.max(600, baseZoneFee + TIER_ADD_NAIRA[courierTier]);
+        const hasVendorFee = vendor.delivery_fee !== null && vendor.delivery_fee !== undefined && vendor.delivery_fee !== "" && !Number.isNaN(Number(vendor.delivery_fee));
+        const baseVendorFee = hasVendorFee ? Math.max(0, Math.round(Number(vendor.delivery_fee))) : 1000;
+        const deliveryFee = baseVendorFee + TIER_ADD_NAIRA[courierTier];
         const courierName = `${TIER_LABELS[courierTier]} (${deliveryZone || "Ado Ekiti"})`;
         const totalAmount = subtotal + deliveryFee + PLATFORM_FEE_NAIRA;
 
