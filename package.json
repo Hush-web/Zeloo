@@ -1,0 +1,10 @@
+{
+  "name": "zelo",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/worker.test.mjs",
+    "build:frontend": "node scripts/build-frontend.mjs . frontend-worker.mjs"
+  }
+}

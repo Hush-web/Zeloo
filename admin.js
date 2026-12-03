@@ -130,7 +130,7 @@ function renderOrders() {
 }
 
 window.verifyAndDeliver = async function(orderId) {
-  const entered = prompt("Enter buyer's 4-digit delivery code to confirm handoff:");
+  const entered = prompt("Enter buyer's 6-digit delivery code to confirm handoff (older orders may be 4 digits):");
   if (!entered) return;
 
   const cfg = window.ZELO_CONFIG || {};
@@ -170,20 +170,32 @@ function renderStores() {
     storesList.innerHTML = `<p class="muted">No stores found.</p>`;
     return;
   }
-  storesList.innerHTML = allStores.map(s => `
+  storesList.innerHTML = allStores.map(s => {
+    const active = s.is_active === true;
+    const payoutReady = Boolean(s.paystack_subaccount_code);
+    const status = active ? "Active" : "Pending review / paused";
+    const payout = payoutReady ? "Payouts ready" : "Payout setup incomplete";
+    const blocked = !active && !payoutReady;
+    return `
     <div class="order-item" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
       <div>
         <strong>${escapeHtml(s.name)}</strong>
-        <div class="muted">${escapeHtml(s.address || "Ado-Ekiti")} · Status: ${s.is_active === false ? "Paused" : "Active"}</div>
+        <div class="muted">${escapeHtml(s.address || "Ado-Ekiti")} · ${status} · ${payout}</div>
       </div>
-      <button type="button" class="secondary small" data-action="toggle-store" data-store-id="${escapeHtml(s.id)}" data-next="${s.is_active === false ? "true" : "false"}">
-        ${s.is_active === false ? "Activate" : "Pause"}
+      <button type="button" class="secondary small" data-action="toggle-store" data-store-id="${escapeHtml(s.id)}" data-next="${active ? "false" : "true"}" ${blocked ? "disabled" : ""}>
+        ${active ? "Pause" : (payoutReady ? "Approve & Activate" : "Payout setup pending")}
       </button>
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
 
 window.toggleStore = async function(storeId, nextActive) {
+  const store = allStores.find(s => String(s.id) === String(storeId));
+  if (nextActive && store && !store.paystack_subaccount_code) {
+    alert("This vendor must complete Paystack payout setup before the store can be activated.");
+    return;
+  }
   const { error } = await sb.from("vendors").update({ is_active: nextActive }).eq("id", storeId);
   if (error) {
     alert("Store update failed: " + error.message);

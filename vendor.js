@@ -67,7 +67,8 @@ async function checkSession() {
   }
 
   const subInfo = myVendor.paystack_subaccount_code ? ` • ${myVendor.paystack_subaccount_code}` : "";
-  document.getElementById("studioStoreTitle").textContent = myVendor.name;
+  const reviewLabel = myVendor.is_active === false ? " — Pending Zelo review" : "";
+  document.getElementById("studioStoreTitle").textContent = `${myVendor.name}${reviewLabel}`;
   document.getElementById("studioStoreLink").textContent = `${myVendor.handle} • ${myVendor.payout_bank} (****${myVendor.payout_acct_last4})${subInfo}`;
   const prev = document.getElementById("previewLink");
   prev.href = `index.html?vendor=${myVendor.slug}`;
@@ -188,14 +189,18 @@ async function saveStore() {
 
   const { error } = myVendor
     ? await db.from("vendors").update(payload).eq("id", myVendor.id)
-    : await db.from("vendors").insert(payload);
+    : await db.from("vendors").insert({ ...payload, is_active: false });
 
   btn.disabled = false;
   btn.textContent = "Save Storefront & Payout";
 
   if (error) return alert(error.message);
   document.getElementById("sAcctNum").value = "";
-  alert(subaccountCode ? `Storefront saved! Subaccount: ${subaccountCode}` : "Storefront saved!");
+  if (!myVendor) {
+    alert("Storefront submitted for Zelo review. It will appear to buyers after an admin approves it and your payout account is confirmed.");
+  } else {
+    alert(subaccountCode ? `Storefront saved! Subaccount: ${subaccountCode}` : "Storefront saved!");
+  }
   await checkSession();
   showTab("menu");
 }
@@ -323,7 +328,7 @@ async function saveRider(orderId) {
 
 async function updateStatus(orderId, status) {
   if (status === "delivered") {
-    const entered = prompt("Enter the buyer's 4-digit delivery code to confirm delivery:");
+    const entered = prompt("Enter the buyer's 6-digit delivery code to confirm delivery (older orders may be 4 digits):");
     if (entered === null) {
       await loadMyOrders();
       return;

@@ -128,7 +128,7 @@ async function loadMarketplace() {
     db.from("products").select("*").order("created_at", { ascending: false })
   ]);
 
-  vendors = (vRes.data || []).filter(v => v.is_active !== false);
+  vendors = (vRes.data || []).filter(v => v.is_active === true);
   const vendorMap = Object.fromEntries(vendors.map(v => [v.id, v]));
 
   products = (pRes.data || [])
@@ -434,7 +434,7 @@ async function triggerPaystack() {
           <div style="font-size:13px;margin-bottom:8px;">${escapeHtml(itemsSummary)}</div>
           <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
             <div>📍 Zone: <strong>${escapeHtml(zone)}</strong> · 🛵 Courier: <strong>${escapeHtml(order.courierName)}</strong></div>
-            <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(order.deliveryCode)}</span> (Share with rider upon arrival)</div>
+            <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>6-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(order.deliveryCode)}</span> (Share with rider upon arrival)</div>
             <div style="margin-top:6px;">Items: <strong>₦${Number(order.subtotal).toLocaleString()}</strong> · Delivery: <strong>₦${Number(order.deliveryFee).toLocaleString()}</strong> · Platform Fee: <strong>₦${Number(order.platformFee).toLocaleString()}</strong></div>
             <div style="margin-top:4px;font-weight:800;">Total: ₦${Number(order.totalAmount).toLocaleString()}</div>
           </div>
@@ -511,7 +511,7 @@ async function triggerPaystack() {
     });
     handler.openIframe();
   } else {
-    if (confirm(`[Test Checkout]\nPay ₦${onlinePayNaira.toLocaleString()} for items from ${cart[0].vendor_name}?\n\nThis only succeeds if ALLOW_TEST_CHECKOUT=true is set on the Worker.`)) {
+    if (confirm(`[Test Checkout]\nPay ₦${onlinePayNaira.toLocaleString()} for items from ${cart[0].vendor_name}?\n\nThis only succeeds on a staging Worker with a Paystack test key.`)) {
       try {
         const order = await submitVerifiedOrder("PSK_TEST_" + Date.now());
         finalizeOrder(order);
@@ -591,9 +591,9 @@ async function lookupOrder(preserveExisting = false) {
             return `<div style="margin-top:6px;color:var(--emerald);">🔑 Delivery code verified.</div>`;
           }
           if (codeToShow) {
-            return `<div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>4-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(codeToShow)}</span> (Share with rider upon arrival)</div>`;
+            return `<div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>6-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(codeToShow)}</span> (Share with rider upon arrival)</div>`;
           }
-          return `<div style="margin-top:6px;color:var(--muted);">🔑 Share your 4-digit delivery code with the rider upon arrival.</div>`;
+          return `<div style="margin-top:6px;color:var(--muted);">🔑 Share your 6-digit delivery code with the rider upon arrival.</div>`;
         })()}
         <div style="margin-top:6px;">Items: <strong>₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()}</strong> · Delivery: <strong>${Number(o.delivery_fee ?? 0) === 0 ? "Free" : "₦" + Number(o.delivery_fee).toLocaleString()}</strong> · Platform Fee: <strong>₦${Number(o.platform_fee ?? 0).toLocaleString()}</strong></div>
         <div style="margin-top:4px;font-weight:800;">Total: ₦${Number(o.total_amount ?? 0).toLocaleString()}</div>

@@ -37,6 +37,7 @@ const TIER_LABELS = {
   express: "Express Rider",
   bulk: "Bulk / Heavy Parcel Rider"
 };
+const DELIVERY_CODE_HASH_RE = /^[0-9a-f]{64}$/;
 
 function getVendorFeeRate(category) {
   const c = String(category || "").trim().toLowerCase();
@@ -126,7 +127,6 @@ async function trackOrder(env, orderCode, emailHash) {
   }
 
   let lastStatus = 0;
-  let lastBody = "";
   for (const key of keys) {
     const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/track_zelo_order`, {
       method: "POST",
@@ -135,11 +135,10 @@ async function trackOrder(env, orderCode, emailHash) {
     });
     if (res.ok) return res;
     lastStatus = res.status;
-    lastBody = await res.text();
     if (res.status !== 401 && res.status !== 403) break;
   }
 
-  console.error("track_zelo_order failed:", lastStatus, lastBody);
+  console.error("track_zelo_order failed:", lastStatus);
   return null;
 }
 
@@ -203,16 +202,16 @@ function isValidBankCode(code) {
   return typeof code === "string" && /^[A-Za-z0-9_-]{2,20}$/.test(code.trim());
 }
 
-function randomFourDigitCode() {
+function randomDeliveryCode() {
   const buf = new Uint32Array(1);
   crypto.getRandomValues(buf);
-  return String(1000 + (buf[0] % 9000));
+  return String(100000 + (buf[0] % 900000));
 }
 
 function randomOrderCode() {
   const buf = new Uint32Array(1);
   crypto.getRandomValues(buf);
-  return `ZLO-${1000 + (buf[0] % 9000)}`;
+  return `ZLO-${100000 + (buf[0] % 900000)}`;
 }
 
 async function sha256Hex(text) {
@@ -504,6 +503,10 @@ export default {
         return jsonResponse(request, { error: "Tracking service misconfigured" }, 500);
       }
 
+      if (await tooManyRequests("track", request, 60, 60)) {
+        return jsonResponse(request, { error: "Too many tracking attempts. Try again shortly." }, 429);
+      }
+
       try {
         const body = await request.json();
         const orderCode = typeof body?.orderCode === "string" ? body.orderCode.trim() : "";
@@ -552,8 +555,8 @@ export default {
         const orderId = typeof body?.orderId === "string" ? body.orderId.trim() : "";
         const code = typeof body?.code === "string" ? body.code.trim() : "";
 
-        if (!orderId || !/^\d{4}$/.test(code)) {
-          return jsonResponse(request, { error: "Order id and 4-digit code are required" }, 400);
+        if (!orderId || !/^\d{4,6}$/.test(code)) {
+          return jsonResponse(request, { error: "Order id and a valid delivery code are required" }, 400);
         }
 
         if (await tooManyDeliveryAttempts(auth.user.id, orderId)) {
@@ -586,7 +589,12 @@ export default {
         if (order.delivery_code_verified) {
           return jsonResponse(request, { ok: true, alreadyVerified: true });
         }
-        if (String(order.delivery_code || "") !== code) {
+
+        const codeHash = await sha256Hex(code);
+        const storedCode = String(order.delivery_code || "");
+        const matchesHash = DELIVERY_CODE_HASH_RE.test(storedCode);
+        const matches = matchesHash ? storedCode === codeHash : storedCode === code;
+        if (!matches) {
           return jsonResponse(request, { error: "Delivery code does not match" }, 400);
         }
 
@@ -598,6 +606,7 @@ export default {
             body: JSON.stringify({
               status: "delivered",
               dispatch_status: "delivered",
+              delivery_code: codeHash,
               delivery_code_verified: true,
               delivered_at: new Date().toISOString()
             })
@@ -605,7 +614,7 @@ export default {
         );
 
         if (!updateRes.ok) {
-          console.error("verify-delivery update failed:", updateRes.status, await updateRes.text());
+          console.error("verify-delivery update failed:", updateRes.status);
           return jsonResponse(request, { error: "Could not mark order delivered" }, 500);
         }
 
@@ -676,6 +685,10 @@ export default {
         return jsonResponse(request, { error: "Checkout service misconfigured" }, 500);
       }
 
+      if (await tooManyRequests("checkout", request, 30, 60)) {
+        return jsonResponse(request, { error: "Too many checkout attempts. Try again shortly." }, 429);
+      }
+
       try {
         const body = await request.json();
         const reference = typeof body?.reference === "string" ? body.reference.trim() : "";
@@ -719,7 +732,9 @@ export default {
 
         const sbHeaders = serviceHeaders(env);
         const isSimulatedTest =
-          env.ALLOW_TEST_CHECKOUT === "true" && /^PSK_TEST_\d+$/.test(reference);
+          env.ENVIRONMENT === "staging" &&
+          String(env.PAYSTACK_SECRET_KEY || "").startsWith("sk_test_") &&
+          /^PSK_TEST_\d+$/.test(reference);
 
         if (!isSimulatedTest) {
           const verified = await verifyPaystackTransaction(env.PAYSTACK_SECRET_KEY, reference, totalAmount);
@@ -738,7 +753,8 @@ export default {
         }
 
         const orderCode = randomOrderCode();
-        const deliveryCode = randomFourDigitCode();
+        const deliveryCode = randomDeliveryCode();
+        const deliveryCodeHash = await sha256Hex(deliveryCode);
         const emailHash = await sha256Hex(customerEmail);
 
         const rpcRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/create_zelo_order`, {
@@ -750,7 +766,7 @@ export default {
             p_customer_name: customerName,
             p_customer_phone: customerPhone,
             p_delivery_address: deliveryAddress,
-            p_delivery_code: deliveryCode,
+            p_delivery_code: deliveryCodeHash,
             p_delivery_fee: deliveryFee,
             p_delivery_fee_paid_on_delivery: false,
             p_delivery_zone: deliveryZone || "Ado-Ekiti Central",
@@ -766,8 +782,7 @@ export default {
         });
 
         if (!rpcRes.ok) {
-          const rpcErr = await rpcRes.text();
-          console.error("create_zelo_order RPC failed:", rpcRes.status, rpcErr);
+          console.error("create_zelo_order RPC failed:", rpcRes.status);
           return jsonResponse(request, { error: "Could not record order" }, 500);
         }
 

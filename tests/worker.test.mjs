@@ -1,0 +1,328 @@
+import worker from "../worker.js";
+
+const BASE = "https://zelo-api.example.workers.dev";
+let pass = 0;
+let fail = 0;
+
+function check(name, cond, detail = "") {
+  if (cond) {
+    pass++;
+    console.log(`PASS ${name}`);
+  } else {
+    fail++;
+    console.log(`FAIL ${name}${detail ? " :: " + detail : ""}`);
+  }
+}
+
+async function call(path, { method = "GET", headers = {}, body, env = {} } = {}) {
+  const req = new Request(BASE + path, { method, headers, body });
+  return worker.fetch(req, env, {});
+}
+
+const realFetch = globalThis.fetch;
+async function withFetch(impl, fn) {
+  globalThis.fetch = impl;
+  try {
+    return await fn();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+const json = (data, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+
+async function sha256(text) {
+  const data = new TextEncoder().encode(text.toLowerCase().trim());
+  const hash = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Health and CORS
+let res = await call("/api/health");
+let body = await res.json();
+check("health 200 + status ok", res.status === 200 && body.status === "ok", JSON.stringify(body));
+
+res = await call("/api/health", { headers: { Origin: "https://zeloo.zellong.workers.dev" } });
+check(
+  "CORS reflects allowed origin",
+  res.headers.get("Access-Control-Allow-Origin") === "https://zeloo.zellong.workers.dev"
+);
+
+res = await call("/api/health", { headers: { Origin: "https://evil.example" } });
+check("CORS omits disallowed origin", !res.headers.get("Access-Control-Allow-Origin"));
+
+// Auth requirements
+res = await call("/api/verify-payment", { method: "POST", body: "{}" });
+check("verify-payment requires auth", res.status === 401, `status ${res.status}`);
+
+res = await call("/api/create-subaccount", { method: "POST", body: "{}" });
+check("create-subaccount requires auth", res.status === 401, `status ${res.status}`);
+
+res = await call("/api/verify-delivery", { method: "POST", body: "{}" });
+check("verify-delivery requires auth", res.status === 401, `status ${res.status}`);
+
+// Checkout validation
+res = await call("/api/checkout", { method: "POST", body: "{}" });
+check("checkout rejects missing secrets", res.status === 500, `status ${res.status}`);
+
+const env = {
+  SUPABASE_URL: "https://sb.example",
+  SUPABASE_SERVICE_ROLE_KEY: "service",
+  PAYSTACK_SECRET_KEY: "sk_test_x"
+};
+
+res = await call("/api/checkout", { method: "POST", body: "{bad", env });
+check("checkout bad JSON -> 502", res.status === 502, `status ${res.status}`);
+
+res = await call("/api/checkout", { method: "POST", body: "{}", env });
+check("checkout missing fields -> 400", res.status === 400, `status ${res.status}`);
+
+const basePayload = {
+  reference: "PSK123456",
+  vendorId: "v1",
+  customerName: "Ada",
+  customerPhone: "08012345678",
+  customerEmail: "ada@example.com",
+  deliveryZone: "Ado Ekiti • Campus",
+  deliveryAddress: "Hostel A",
+  items: [{ id: "p1", qty: 1 }],
+  courierTier: "standard"
+};
+
+res = await call("/api/checkout", {
+  method: "POST",
+  body: JSON.stringify({ ...basePayload, items: [] }),
+  env
+});
+check("checkout empty cart -> 400", res.status === 400, `status ${res.status}`);
+
+res = await call("/api/checkout", {
+  method: "POST",
+  body: JSON.stringify({ ...basePayload, items: [{ id: "p1", qty: 0 }] }),
+  env
+});
+check("checkout invalid qty -> 400", res.status === 400, `status ${res.status}`);
+
+const vendor = { id: "v1", name: "Store", delivery_fee: 0, zone: "Ado Ekiti • Campus", is_active: true };
+const product = { id: "p1", name: "Rice", price: 1000, category: "food" };
+
+await withFetch(
+  async (url) => {
+    if (String(url).includes("/rest/v1/vendors")) return json([vendor]);
+    if (String(url).includes("/rest/v1/products")) return json([product]);
+    if (String(url).includes("api.paystack.co"))
+      return json({ status: true, data: { status: "success", currency: "USD", amount: 100000, reference: "PSK123456" } });
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout", { method: "POST", body: JSON.stringify(basePayload), env });
+    check("checkout rejects non-NGN payment", res.status === 400, `status ${res.status}`);
+  }
+);
+
+await withFetch(
+  async (url) => {
+    if (String(url).includes("/rest/v1/vendors")) return json([vendor]);
+    if (String(url).includes("/rest/v1/products")) return json([product]);
+    if (String(url).includes("api.paystack.co"))
+      return json({ status: true, data: { status: "success", currency: "NGN", amount: 1000000, reference: "PSK123456" } });
+    if (String(url).includes("/rest/v1/orders?paystack_ref=")) return json([{ id: "existing" }]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout", { method: "POST", body: JSON.stringify(basePayload), env });
+    body = await res.json();
+    check("checkout replay -> 409", res.status === 409, `status ${res.status} ${JSON.stringify(body)}`);
+  }
+);
+
+// Checkout creates a six-digit order code and a hashed six-digit delivery code
+let rpcBody = null;
+await withFetch(
+  async (url, opts = {}) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([vendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("api.paystack.co"))
+      return json({ status: true, data: { status: "success", currency: "NGN", amount: 1000000, reference: "PSK123456" } });
+    if (s.includes("/rest/v1/orders?paystack_ref=")) return json([]);
+    if (s.includes("/rpc/create_zelo_order")) {
+      rpcBody = JSON.parse(opts.body);
+      return json({});
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout", { method: "POST", body: JSON.stringify(basePayload), env });
+    body = await res.json();
+    check("checkout succeeds", res.status === 200 && body.ok === true, JSON.stringify(body));
+    check("order code is six digits", /^ZLO-\d{6}$/.test(body.orderCode || ""), body.orderCode);
+    check("delivery code is six digits", /^\d{6}$/.test(body.deliveryCode || ""), body.deliveryCode);
+    check("delivery code is hashed before storage", /^[0-9a-f]{64}$/.test(rpcBody?.p_delivery_code || ""), rpcBody?.p_delivery_code);
+    check(
+      "stored hash is not the plaintext code",
+      rpcBody?.p_delivery_code !== body.deliveryCode
+    );
+  }
+);
+
+// Test checkout must not bypass Paystack outside staging.
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([vendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("api.paystack.co")) return json({ status: false }, 400);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout", {
+      method: "POST",
+      body: JSON.stringify({ ...basePayload, reference: "PSK_TEST_123" }),
+      env: { ...env, ENVIRONMENT: "production" }
+    });
+    check("test checkout rejected outside staging", res.status === 400, `status ${res.status}`);
+  }
+);
+
+let paystackCalls = 0;
+await withFetch(
+  async (url, opts = {}) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([vendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("api.paystack.co")) {
+      paystackCalls++;
+      return json({ status: false }, 400);
+    }
+    if (s.includes("/rest/v1/orders?paystack_ref=")) return json([]);
+    if (s.includes("/rpc/create_zelo_order")) return json({});
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout", {
+      method: "POST",
+      body: JSON.stringify({ ...basePayload, reference: "PSK_TEST_123" }),
+      env: { ...env, ENVIRONMENT: "staging" }
+    });
+    body = await res.json();
+    check("staging test checkout succeeds", res.status === 200 && body.ok === true, JSON.stringify(body));
+    check("staging test checkout skips Paystack", paystackCalls === 0, `calls ${paystackCalls}`);
+  }
+);
+
+// Unknown route
+res = await call("/api/nope");
+check("unknown route -> 404", res.status === 404, `status ${res.status}`);
+
+// Tracking
+res = await call("/api/track", { method: "POST", body: "{}", env });
+check("track missing fields -> 400", res.status === 400, `status ${res.status}`);
+
+await withFetch(
+  async (url) => {
+    if (String(url).includes("/rpc/track_zelo_order"))
+      return json([{ order_code: "ZLO-1234", delivery_code: "9999", delivery_code_verified: false }]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/track", { method: "POST", body: JSON.stringify({ orderCode: "ZLO-1234", email: "a@b.com" }), env });
+    body = await res.json();
+    check(
+      "track strips delivery_code",
+      res.status === 200 && Array.isArray(body) && body.length === 1 && !("delivery_code" in body[0]),
+      JSON.stringify(body)
+    );
+  }
+);
+
+// Delivery verification
+const orderRow = { id: "order-1", vendor_id: "v1", delivery_code: "1234", delivery_code_verified: false };
+function deliveryStubs({ admin = [], vendorRows = [{ id: "v1" }], patchOk = true, order = orderRow } = {}) {
+  return async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes("/auth/v1/user")) return json({ id: "user-1", email: "vendor@example.com" });
+    if (u.includes("/rest/v1/admin_users")) return json(admin);
+    if (u.includes("/rest/v1/vendors")) return json(vendorRows);
+    if (u.includes("/rest/v1/orders") && (opts.method || "GET") === "PATCH") return new Response(null, { status: patchOk ? 204 : 500 });
+    if (u.includes("/rest/v1/orders")) return json([order]);
+    return json({}, 404);
+  };
+}
+const authHeaders = { Authorization: "Bearer test", "Content-Type": "application/json" };
+
+await withFetch(deliveryStubs(), async () => {
+  res = await call("/api/verify-delivery", { method: "POST", headers: authHeaders, body: JSON.stringify({ orderId: "order-1", code: "0000" }), env });
+  check("verify-delivery rejects wrong code", res.status === 400, `status ${res.status}`);
+});
+
+await withFetch(deliveryStubs(), async () => {
+  res = await call("/api/verify-delivery", { method: "POST", headers: authHeaders, body: JSON.stringify({ orderId: "order-1", code: "1234" }), env });
+  body = await res.json();
+  check("verify-delivery accepts legacy plaintext code", res.status === 200 && body.ok === true, `status ${res.status} ${JSON.stringify(body)}`);
+});
+
+const hashedCode = "123456";
+const hashedRow = { id: "order-h", vendor_id: "v1", delivery_code: await sha256(hashedCode), delivery_code_verified: false };
+await withFetch(deliveryStubs({ order: hashedRow }), async () => {
+  res = await call("/api/verify-delivery", { method: "POST", headers: authHeaders, body: JSON.stringify({ orderId: "order-h", code: hashedCode }), env });
+  body = await res.json();
+  check("verify-delivery accepts hashed six-digit code", res.status === 200 && body.ok === true, `status ${res.status} ${JSON.stringify(body)}`);
+});
+
+await withFetch(deliveryStubs({ vendorRows: [] }), async () => {
+  res = await call("/api/verify-delivery", { method: "POST", headers: authHeaders, body: JSON.stringify({ orderId: "order-1", code: "1234" }), env });
+  check("verify-delivery blocks non-owner", res.status === 403, `status ${res.status}`);
+});
+
+await withFetch(deliveryStubs({ admin: [{ user_id: "user-1" }], vendorRows: [] }), async () => {
+  res = await call("/api/verify-delivery", { method: "POST", headers: authHeaders, body: JSON.stringify({ orderId: "order-1", code: "1234" }), env });
+  check("verify-delivery allows admin", res.status === 200, `status ${res.status}`);
+});
+
+// Quote
+const quoteEnv = { SUPABASE_URL: "https://sb.example", SUPABASE_SERVICE_ROLE_KEY: "service" };
+const quoteVendor = { id: "v1", name: "Store", delivery_fee: 500, zone: "Ado Ekiti • Campus", is_active: true };
+const quoteBody = { vendorId: "v1", deliveryZone: "Ado Ekiti • Campus", courierTier: "standard", items: [{ id: "p1", qty: 2 }] };
+
+res = await call("/api/quote", { method: "POST", body: JSON.stringify(quoteBody) });
+check("quote missing secrets -> 500", res.status === 500, `status ${res.status}`);
+
+res = await call("/api/quote", { method: "POST", body: JSON.stringify({ ...quoteBody, vendorId: "" }), env: quoteEnv });
+check("quote missing vendor -> 400", res.status === 400, `status ${res.status}`);
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([quoteVendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/quote", { method: "POST", body: JSON.stringify(quoteBody), env: quoteEnv });
+    body = await res.json();
+    check("quote valid cart -> 200", res.status === 200 && body.ok === true, JSON.stringify(body));
+    check(
+      "quote totals",
+      body.subtotal === 2000 && body.deliveryFee === 500 && body.platformFee === 300 && body.totalAmount === 2800,
+      JSON.stringify(body)
+    );
+  }
+);
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([{ ...quoteVendor, is_active: false }]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/quote", { method: "POST", body: JSON.stringify(quoteBody), env: quoteEnv });
+    check("quote inactive vendor -> 400", res.status === 400, `status ${res.status}`);
+  }
+);
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
