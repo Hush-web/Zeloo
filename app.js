@@ -31,6 +31,41 @@ function saveBag() {
   sessionStorage.setItem("zelo_bag", JSON.stringify(cart));
 }
 
+function rehydrateCart() {
+  if (!Array.isArray(cart) || cart.length === 0) return;
+
+  const productById = new Map(products.map(p => [String(p.id), p]));
+  const activeVendorIds = new Set(vendors.map(v => String(v.id)));
+  const removed = [];
+  const next = [];
+
+  for (const row of cart) {
+    const product = productById.get(String(row.id));
+    const vendorId = String(row.vendor_id ?? "");
+    if (!product || !activeVendorIds.has(vendorId) || String(product.vendor_id) !== vendorId) {
+      removed.push({ id: row.id, vendor_id: row.vendor_id, name: row.name });
+      continue;
+    }
+    next.push({
+      ...row,
+      vendor_id: product.vendor_id,
+      vendor_name: product.vendors.name,
+      vendor_zone: product.vendors.zone,
+      delivery_fee: product.vendors.delivery_fee,
+      name: product.name,
+      price: Number(product.price)
+    });
+  }
+
+  if (removed.length > 0) {
+    console.warn("Removed unavailable cart items", removed);
+  }
+
+  cart = next;
+  saveBag();
+  syncCart();
+}
+
 function switchView(viewId) {
   const sheet = document.getElementById("sheetBg");
   if (sheet) sheet.style.display = "none";
@@ -102,6 +137,7 @@ async function loadMarketplace() {
 
   renderVendors();
   renderFeed();
+  rehydrateCart();
 
   const params = new URLSearchParams(window.location.search);
   if (params.get("vendor")) openStore(params.get("vendor"));
@@ -336,7 +372,7 @@ async function triggerPaystack() {
   const vendorId = cart[0].vendor_id;
   const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
   const quote = getCourierQuote();
-  const onlinePayNaira = sub + quote.fee + PLATFORM_FEE_NAIRA;
+  let onlinePayNaira = sub + quote.fee + PLATFORM_FEE_NAIRA;
   const orderItems = cart.map(i => ({ id: i.id, qty: i.qty }));
 
   const submitVerifiedOrder = async (reference) => {
@@ -407,6 +443,50 @@ async function triggerPaystack() {
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
     };
+
+  let serverQuote;
+  try {
+    const workerUrl = (cfg.WORKER_URL || "").replace(/\/+$/, "");
+    if (!workerUrl) throw new Error("Checkout service is not configured");
+    const quoteRes = await fetch(`${workerUrl}/api/quote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        vendorId,
+        deliveryZone: zone,
+        courierTier: tier,
+        items: orderItems
+      })
+    });
+    const quoteData = await quoteRes.json().catch(() => ({}));
+    if (!quoteRes.ok || !quoteData.ok) {
+      throw new Error(quoteData.error || `Could not validate your cart (${quoteRes.status})`);
+    }
+    serverQuote = quoteData;
+  } catch (err) {
+    console.error("Checkout preflight failed:", err);
+    return alert("Checkout could not start:\n" + err.message + "\n\nYou have not been charged.");
+  }
+
+  if (String(serverQuote.vendorId) !== String(vendorId)) {
+    return alert("Your bag no longer matches this store. Please refresh the store and try again.\n\nYou have not been charged.");
+  }
+
+  const quotedTotal = Number(serverQuote.totalAmount);
+  if (!Number.isFinite(quotedTotal) || quotedTotal <= 0) {
+    return alert("Checkout could not start: invalid total.\n\nYou have not been charged.");
+  }
+
+  onlinePayNaira = quotedTotal;
+  const setText = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = value;
+  };
+  setText("subTotal", Number(serverQuote.subtotal).toLocaleString());
+  setText("delFeeText", `₦${Number(serverQuote.deliveryFee).toLocaleString()}`);
+  setText("platFeeText", `₦${Number(serverQuote.platformFee).toLocaleString()}`);
+  setText("payTotal", quotedTotal.toLocaleString());
+  setText("btnPayTotal", quotedTotal.toLocaleString());
 
   const pk = cfg.PAYSTACK_PUBLIC_KEY || "";
   if (window.PaystackPop && pk.startsWith("pk_") && !pk.includes("YOUR_PAYSTACK")) {

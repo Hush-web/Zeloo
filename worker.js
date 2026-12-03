@@ -173,6 +173,24 @@ async function tooManyDeliveryAttempts(userId, orderId) {
   }
 }
 
+async function tooManyRequests(scope, request, limit = 60, windowSeconds = 60) {
+  if (typeof caches === "undefined" || !caches.default) return false;
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  try {
+    const key = new Request(`https://zelo-rate-limit.internal/${scope}/${encodeURIComponent(ip)}`);
+    const hit = await caches.default.match(key);
+    const count = hit ? Number(await hit.text()) : 0;
+    if (count >= limit) return true;
+    await caches.default.put(
+      key,
+      new Response(String(count + 1), { headers: { "Cache-Control": `max-age=${windowSeconds}` } })
+    );
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function isValidReference(ref) {
   return typeof ref === "string" && /^[A-Za-z0-9_-]{6,120}$/.test(ref.trim());
 }
@@ -236,6 +254,132 @@ async function verifyPaystackTransaction(secretKey, reference, expectedAmountNai
     reference: tx.reference,
     amountNaira: paidNaira,
     paidAt: tx.paid_at
+  };
+}
+
+function normalizeCourierTier(value) {
+  const raw = typeof value === "string" ? value.trim() : "standard";
+  return Object.prototype.hasOwnProperty.call(TIER_ADD_NAIRA, raw) ? raw : "standard";
+}
+
+function parseCartItems(rawItems) {
+  if (!Array.isArray(rawItems)) {
+    return { ok: false, status: 400, error: "Invalid cart items" };
+  }
+
+  const qtyByProductId = new Map();
+  for (const item of rawItems) {
+    const pid = String(item?.id ?? "").trim();
+    const qty = Number(item?.qty ?? 0);
+    if (!pid || !Number.isInteger(qty) || qty <= 0 || qty > 50) {
+      return { ok: false, status: 400, error: "Invalid cart item quantity" };
+    }
+    qtyByProductId.set(pid, (qtyByProductId.get(pid) || 0) + qty);
+  }
+
+  if (qtyByProductId.size === 0) {
+    return { ok: false, status: 400, error: "Cart cannot be empty" };
+  }
+
+  return { ok: true, qtyByProductId };
+}
+
+async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyByProductId }) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+    return { ok: false, status: 500, error: "Checkout service misconfigured" };
+  }
+
+  const sbHeaders = serviceHeaders(env);
+  const vendorRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=id,name,delivery_fee,zone,is_active`,
+    { headers: sbHeaders }
+  );
+
+  if (!vendorRes.ok) {
+    const detail = (await vendorRes.text()).slice(0, 500);
+    console.error("checkout vendor lookup failed", { vendorId, status: vendorRes.status, detail });
+    return { ok: false, status: 502, error: "Could not validate store" };
+  }
+
+  const vendors = await vendorRes.json();
+  const vendor = Array.isArray(vendors) ? vendors[0] : null;
+  if (!vendor) {
+    console.error("checkout vendor not found", { vendorId });
+    return { ok: false, status: 400, error: "Selected store is unavailable" };
+  }
+  if (vendor.is_active === false) {
+    console.error("checkout vendor inactive", { vendorId, name: vendor.name });
+    return { ok: false, status: 400, error: "Selected store is unavailable" };
+  }
+
+  const idsParam = Array.from(qtyByProductId.keys())
+    .map(id => `"${id.replaceAll('"', "")}"`)
+    .join(",");
+  const prodRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/products?id=in.(${encodeURIComponent(idsParam)})&vendor_id=eq.${encodeURIComponent(vendorId)}&in_stock=eq.true&select=id,name,price,category`,
+    { headers: sbHeaders }
+  );
+
+  if (!prodRes.ok) {
+    const detail = (await prodRes.text()).slice(0, 500);
+    console.error("checkout product lookup failed", { vendorId, status: prodRes.status, detail });
+    return { ok: false, status: 502, error: "Could not validate cart items" };
+  }
+
+  const dbProducts = await prodRes.json();
+  if (!Array.isArray(dbProducts) || dbProducts.length !== qtyByProductId.size) {
+    console.error("checkout product mismatch", {
+      vendorId,
+      requested: Array.from(qtyByProductId.keys()),
+      found: Array.isArray(dbProducts) ? dbProducts.map(p => p.id) : null
+    });
+    return { ok: false, status: 400, error: "One or more items are unavailable or out of stock" };
+  }
+
+  let subtotal = 0;
+  let vendorCommissionNaira = 0;
+  const verifiedItems = dbProducts.map(p => {
+    const qty = qtyByProductId.get(String(p.id));
+    const unitPrice = Math.round(Number(p.price));
+    const lineTotal = unitPrice * qty;
+    const feeRate = getVendorFeeRate(p.category);
+    const lineCommission = Math.round(lineTotal * feeRate);
+
+    subtotal += lineTotal;
+    vendorCommissionNaira += lineCommission;
+
+    return {
+      id: p.id,
+      name: p.name,
+      category: p.category || "general",
+      price: unitPrice,
+      qty,
+      vendorFeeRate: feeRate,
+      vendorCommissionNaira: lineCommission
+    };
+  });
+
+  const vendorPayoutNaira = Math.max(0, subtotal - vendorCommissionNaira);
+  const hasVendorFee =
+    vendor.delivery_fee !== null &&
+    vendor.delivery_fee !== undefined &&
+    vendor.delivery_fee !== "" &&
+    !Number.isNaN(Number(vendor.delivery_fee));
+  const baseVendorFee = hasVendorFee ? Math.max(0, Math.round(Number(vendor.delivery_fee))) : 1000;
+  const deliveryFee = baseVendorFee + TIER_ADD_NAIRA[courierTier];
+  const courierName = `${TIER_LABELS[courierTier]} (${deliveryZone || "Ado Ekiti"})`;
+  const totalAmount = subtotal + deliveryFee + PLATFORM_FEE_NAIRA;
+
+  return {
+    ok: true,
+    vendor,
+    verifiedItems,
+    subtotal,
+    vendorCommissionNaira,
+    vendorPayoutNaira,
+    deliveryFee,
+    courierName,
+    totalAmount
   };
 }
 
@@ -472,7 +616,60 @@ export default {
       }
     }
 
-    // 3. Server-Authoritative Checkout: Price & Category Fee from DB, Verify Paystack, Create Order
+    // 3. Preflight quote: validate the vendor/cart before charging the buyer
+    if (url.pathname === "/api/quote" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Checkout service misconfigured" }, 500);
+      }
+
+      try {
+        const body = await request.json();
+        const vendorId = typeof body?.vendorId === "string" ? body.vendorId.trim() : "";
+        const deliveryZone = typeof body?.deliveryZone === "string" ? body.deliveryZone.trim() : "";
+
+        if (!vendorId) {
+          return jsonResponse(request, { error: "Missing vendor" }, 400);
+        }
+
+        if (await tooManyRequests("quote", request, 60, 60)) {
+          return jsonResponse(request, { error: "Too many requests. Try again shortly." }, 429);
+        }
+
+        const cart = parseCartItems(body?.items);
+        if (!cart.ok) {
+          return jsonResponse(request, { error: cart.error }, cart.status);
+        }
+
+        const courierTier = normalizeCourierTier(body?.courierTier);
+        const quote = await buildOrderQuote(env, {
+          vendorId,
+          deliveryZone,
+          courierTier,
+          qtyByProductId: cart.qtyByProductId
+        });
+        if (!quote.ok) {
+          return jsonResponse(request, { error: quote.error }, quote.status);
+        }
+
+        return jsonResponse(request, {
+          ok: true,
+          vendorId: quote.vendor.id,
+          vendorName: quote.vendor.name,
+          subtotal: quote.subtotal,
+          deliveryFee: quote.deliveryFee,
+          platformFee: PLATFORM_FEE_NAIRA,
+          totalAmount: quote.totalAmount,
+          courierName: quote.courierName,
+          vendorCommissionNaira: quote.vendorCommissionNaira,
+          vendorPayoutNaira: quote.vendorPayoutNaira
+        });
+      } catch (err) {
+        console.error("quote error:", err);
+        return jsonResponse(request, { error: "Quote service unavailable" }, 502);
+      }
+    }
+
+    // 4. Server-Authoritative Checkout: Price & Category Fee from DB, Verify Paystack, Create Order
     if (url.pathname === "/api/checkout" && request.method === "POST") {
       if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
         console.error("Missing Supabase secrets for checkout");
@@ -489,98 +686,38 @@ export default {
         const deliveryZone = typeof body?.deliveryZone === "string" ? body.deliveryZone.trim() : "";
         const deliveryAddress = typeof body?.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
         const riderNote = typeof body?.riderNote === "string" ? body.riderNote.trim().slice(0, 300) : "";
-        const courierTierRaw = typeof body?.courierTier === "string" ? body.courierTier.trim() : "standard";
-        const courierTier = Object.prototype.hasOwnProperty.call(TIER_ADD_NAIRA, courierTierRaw)
-          ? courierTierRaw
-          : "standard";
-        const rawItems = Array.isArray(body?.items) ? body.items : [];
-
         if (!isValidReference(reference) || !vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
           return jsonResponse(request, { error: "Missing or invalid checkout fields" }, 400);
         }
 
-        const qtyByProductId = new Map();
-        for (const item of rawItems) {
-          const pid = String(item?.id ?? "").trim();
-          const qty = Number(item?.qty ?? 0);
-          if (!pid || !Number.isInteger(qty) || qty <= 0 || qty > 50) {
-            return jsonResponse(request, { error: "Invalid cart item quantity" }, 400);
-          }
-          qtyByProductId.set(pid, (qtyByProductId.get(pid) || 0) + qty);
+        const cart = parseCartItems(body?.items);
+        if (!cart.ok) {
+          return jsonResponse(request, { error: cart.error }, cart.status);
         }
 
-        if (qtyByProductId.size === 0) {
-          return jsonResponse(request, { error: "Cart cannot be empty" }, 400);
-        }
-
-        const sbHeaders = {
-          apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-          Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-          "Content-Type": "application/json"
-        };
-
-        // Verify vendor exists and is active (null is treated as active, matching the UI)
-        const vendorRes = await fetch(
-          `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=id,name,delivery_fee,zone,is_active`,
-          { headers: sbHeaders }
-        );
-        const vendors = await vendorRes.json();
-        const vendor = Array.isArray(vendors) ? vendors[0] : null;
-        if (!vendorRes.ok || !vendor || vendor.is_active === false) {
-          return jsonResponse(request, { error: "Selected store is unavailable" }, 400);
-        }
-
-        // Fetch authoritative product prices and categories from DB
-        const idsParam = Array.from(qtyByProductId.keys()).map(id => `"${id.replaceAll('"', "")}"`).join(",");
-        const prodRes = await fetch(
-          `${env.SUPABASE_URL}/rest/v1/products?id=in.(${encodeURIComponent(idsParam)})&vendor_id=eq.${encodeURIComponent(vendorId)}&in_stock=eq.true&select=id,name,price,category`,
-          { headers: sbHeaders }
-        );
-        const dbProducts = await prodRes.json();
-        if (!prodRes.ok || !Array.isArray(dbProducts) || dbProducts.length !== qtyByProductId.size) {
-          return jsonResponse(request, { error: "One or more items are unavailable or out of stock" }, 400);
-        }
-
-        let subtotal = 0;
-        let vendorCommissionNaira = 0;
-        const verifiedItems = dbProducts.map(p => {
-          const qty = qtyByProductId.get(String(p.id));
-          const unitPrice = Math.round(Number(p.price));
-          const lineTotal = unitPrice * qty;
-          const feeRate = getVendorFeeRate(p.category);
-          const lineCommission = Math.round(lineTotal * feeRate);
-
-          subtotal += lineTotal;
-          vendorCommissionNaira += lineCommission;
-
-          return {
-            id: p.id,
-            name: p.name,
-            category: p.category || "general",
-            price: unitPrice,
-            qty,
-            vendorFeeRate: feeRate,
-            vendorCommissionNaira: lineCommission
-          };
+        const courierTier = normalizeCourierTier(body?.courierTier);
+        const quote = await buildOrderQuote(env, {
+          vendorId,
+          deliveryZone,
+          courierTier,
+          qtyByProductId: cart.qtyByProductId
         });
+        if (!quote.ok) {
+          return jsonResponse(request, { error: quote.error }, quote.status);
+        }
 
-        const vendorPayoutNaira = Math.max(0, subtotal - vendorCommissionNaira);
+        const {
+          vendor,
+          verifiedItems,
+          subtotal,
+          vendorCommissionNaira,
+          vendorPayoutNaira,
+          deliveryFee,
+          courierName,
+          totalAmount
+        } = quote;
 
-        // Delivery fee is computed here with the same rules as the client:
-        // zone base rate, same-zone discount, then courier tier add-on (min ₦600).
-        const zoneBase = Object.prototype.hasOwnProperty.call(ZONE_FEES_NAIRA, deliveryZone)
-          ? ZONE_FEES_NAIRA[deliveryZone]
-          : 1000;
-        const vendorZone = String(vendor.zone || "").trim().toLowerCase();
-        const baseZoneFee = vendorZone && vendorZone === deliveryZone.trim().toLowerCase()
-          ? Math.max(600, zoneBase - 200)
-          : zoneBase;
-        const hasVendorFee = vendor.delivery_fee !== null && vendor.delivery_fee !== undefined && vendor.delivery_fee !== "" && !Number.isNaN(Number(vendor.delivery_fee));
-        const baseVendorFee = hasVendorFee ? Math.max(0, Math.round(Number(vendor.delivery_fee))) : 1000;
-        const deliveryFee = baseVendorFee + TIER_ADD_NAIRA[courierTier];
-        const courierName = `${TIER_LABELS[courierTier]} (${deliveryZone || "Ado Ekiti"})`;
-        const totalAmount = subtotal + deliveryFee + PLATFORM_FEE_NAIRA;
-
+        const sbHeaders = serviceHeaders(env);
         const isSimulatedTest =
           env.ALLOW_TEST_CHECKOUT === "true" && /^PSK_TEST_\d+$/.test(reference);
 
