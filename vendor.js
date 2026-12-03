@@ -17,6 +17,61 @@ let currentUser = null;
 let myVendor = null;
 let myProducts = [];
 let myOrders = [];
+let pendingDelivery = null;
+
+async function getFreshAccessToken(forceRefresh = false) {
+  try {
+    const { data: { session } } = await db.auth.getSession();
+    const expiresSoon =
+      session?.expires_at && session.expires_at * 1000 < Date.now() + 60_000;
+
+    if (!forceRefresh && session?.access_token && !expiresSoon) {
+      return session.access_token;
+    }
+
+    const { data, error } = await db.auth.refreshSession();
+    if (!error && data?.session?.access_token) return data.session.access_token;
+
+    if (forceRefresh || expiresSoon || !session?.access_token) return "";
+    return session.access_token;
+  } catch (err) {
+    console.warn("Could not refresh vendor session:", err);
+    return "";
+  }
+}
+
+async function postDeliveryVerification(orderId, code) {
+  const workerUrl = String((window.ZELO_CONFIG || {}).WORKER_URL || "").replace(/\/$/, "");
+  if (!workerUrl) {
+    return { status: 0, data: { error: "Verification service is not configured" } };
+  }
+
+  let last = { status: 0, data: { error: "Verification service unavailable" } };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await getFreshAccessToken(attempt > 0);
+    if (!token) {
+      return { status: 401, data: { error: "Your session has expired. Please sign in again." } };
+    }
+
+    try {
+      const res = await fetch(`${workerUrl}/api/verify-delivery`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ orderId, code })
+      });
+      const data = await res.json().catch(() => ({}));
+      last = { status: res.status, data };
+      if (res.status !== 401) return last;
+    } catch (err) {
+      return { status: 0, data: { error: err.message } };
+    }
+  }
+
+  return last;
+}
 
 function setAuthMode(mode) {
   authMode = mode;
@@ -50,10 +105,20 @@ async function signOut() {
 
 async function checkSession() {
   if (!db) return;
-  const { data } = await db.auth.getUser();
-  if (!data.user) return;
 
-  currentUser = data.user;
+  const token = await getFreshAccessToken();
+  if (!token) {
+    await signOut();
+    return;
+  }
+
+  const { data: { session } } = await db.auth.getSession();
+  if (!session?.user) {
+    await signOut();
+    return;
+  }
+
+  currentUser = session.user;
   document.getElementById("authSection").style.display = "none";
   document.getElementById("studioSection").style.display = "block";
   document.getElementById("logoutBtn").style.display = "inline-block";
@@ -83,6 +148,25 @@ async function checkSession() {
   document.getElementById("sAcctName").value = myVendor.payout_acct_name || "";
 
   await Promise.all([loadMyProducts(), loadMyOrders()]);
+
+  // If the vendor had to sign back in after a 401, retry the code they
+  // already entered instead of asking them to type it again.
+  if (pendingDelivery) {
+    const pending = pendingDelivery;
+    pendingDelivery = null;
+    const result = await postDeliveryVerification(pending.orderId, pending.code);
+    if (result.status >= 200 && result.status < 300) {
+      alert("Signed in and delivery confirmed.");
+      await loadMyOrders();
+    } else if (result.status === 401) {
+      pendingDelivery = pending;
+      alert("Your session is still expired. Please sign in again.");
+      await signOut();
+    } else {
+      alert("Could not verify the saved delivery code: " + (result.data?.error || "Unknown error"));
+      await loadMyOrders();
+    }
+  }
 }
 
 function showTab(tab) {
@@ -334,39 +418,40 @@ async function updateStatus(orderId, status) {
       return;
     }
 
-    const cfg = window.ZELO_CONFIG || {};
-    const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
-    const { data: sessData } = await db.auth.getSession();
-    const token = sessData?.session?.access_token || "";
-
-    if (!workerUrl || !token) {
-      alert("Cannot verify delivery right now. Please sign in again.");
+    const code = entered.trim();
+    if (!/^\d{4,6}$/.test(code)) {
+      alert("Enter the buyer's 6-digit delivery code (older orders may use 4 digits).");
       await loadMyOrders();
       return;
     }
 
-    try {
-      const res = await fetch(`${workerUrl}/api/verify-delivery`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({ orderId, code: entered.trim() })
-      });
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        alert(result.error || "Could not verify delivery code.");
-        await loadMyOrders();
-        return;
-      }
-    } catch (err) {
-      alert("Could not verify delivery code: " + err.message);
+    const result = await postDeliveryVerification(orderId, code);
+
+    if (result.status === 401) {
+      // Preserve the code across the re-login instead of dropping it.
+      pendingDelivery = { orderId, code };
+      alert("Your session expired. Please sign in again. Your delivery code has been saved and will be retried automatically.");
+      await signOut();
+      return;
+    }
+
+    if (result.status < 200 || result.status >= 300) {
+      alert(result.data?.error || "Could not verify delivery code.");
       await loadMyOrders();
       return;
     }
 
+    pendingDelivery = null;
     await loadMyOrders();
+    return;
+  }
+
+  // Refresh the JWT before a normal Supabase update so a long-open vendor
+  // tab does not fail with an expired-token error.
+  const token = await getFreshAccessToken();
+  if (!token) {
+    alert("Your session expired. Please sign in again.");
+    await signOut();
     return;
   }
 

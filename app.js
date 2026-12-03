@@ -295,6 +295,7 @@ function addItem(id, instantBuy) {
     return escapeHtml(fallback);
   }
   const PLATFORM_FEE_NAIRA = 300;
+  const DEFAULT_VENDOR_DELIVERY_FEE_NAIRA = 1000;
 
   function getCourierQuote() {
   const zoneEl = document.getElementById("custZone");
@@ -306,9 +307,16 @@ function addItem(id, instantBuy) {
     express: { name: "Priority Dispatch", add: 400 },
     bulk: { name: "Bulk / Heavy Parcel", add: 700 }
   };
-  const rawVendorFee = cart.length > 0 ? cart[0].delivery_fee : null;
+  // Prefer the live vendor row over the cart snapshot so a vendor fee change
+  // is reflected immediately, even if the bag was saved earlier.
+  const liveVendor = cart.length > 0
+    ? vendors.find(v => String(v.id) === String(cart[0].vendor_id))
+    : null;
+  const rawVendorFee = cart.length > 0
+    ? (liveVendor ? liveVendor.delivery_fee : cart[0].delivery_fee)
+    : null;
   const hasVendorFee = rawVendorFee !== null && rawVendorFee !== undefined && rawVendorFee !== "" && !Number.isNaN(Number(rawVendorFee));
-  const baseFee = hasVendorFee ? Math.max(0, Math.round(Number(rawVendorFee))) : 1000;
+  const baseFee = hasVendorFee ? Math.max(0, Math.round(Number(rawVendorFee))) : DEFAULT_VENDOR_DELIVERY_FEE_NAIRA;
   const tInfo = tierConfig[tier] || tierConfig.standard;
   return { fee: baseFee + tInfo.add, courierName: `${tInfo.name} (${zone})` };
 }
@@ -434,7 +442,7 @@ async function triggerPaystack() {
           <div style="font-size:13px;margin-bottom:8px;">${escapeHtml(itemsSummary)}</div>
           <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
             <div>📍 Zone: <strong>${escapeHtml(zone)}</strong> · 🛵 Courier: <strong>${escapeHtml(order.courierName)}</strong></div>
-            <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>6-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(order.deliveryCode)}</span> (Share with rider upon arrival)</div>
+            <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>Save your 6-digit delivery code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(order.deliveryCode)}</span> (Give it to the rider only when your order arrives)</div>
             <div style="margin-top:6px;">Items: <strong>₦${Number(order.subtotal).toLocaleString()}</strong> · Delivery: <strong>₦${Number(order.deliveryFee).toLocaleString()}</strong> · Platform Fee: <strong>₦${Number(order.platformFee).toLocaleString()}</strong></div>
             <div style="margin-top:4px;font-weight:800;">Total: ₦${Number(order.totalAmount).toLocaleString()}</div>
           </div>
@@ -567,6 +575,15 @@ async function lookupOrder(preserveExisting = false) {
     in_transit: "3rd-Party Rider In Transit",
     delivered: "Delivered"
   };
+  const subtotal = Number(o.subtotal ?? o.total_amount ?? 0);
+  const deliveryFee = Number(o.delivery_fee ?? 0);
+  const totalAmount = Number(o.total_amount ?? 0);
+  const platformFee =
+    o.platform_fee !== null &&
+    o.platform_fee !== undefined &&
+    Number.isFinite(Number(o.platform_fee))
+      ? Number(o.platform_fee)
+      : Math.max(0, totalAmount - subtotal - deliveryFee);
 
   box.innerHTML = `
     <div class="card-box">
@@ -593,10 +610,10 @@ async function lookupOrder(preserveExisting = false) {
           if (codeToShow) {
             return `<div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>6-Digit Delivery Code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(codeToShow)}</span> (Share with rider upon arrival)</div>`;
           }
-          return `<div style="margin-top:6px;color:var(--muted);">🔑 Share your 6-digit delivery code with the rider upon arrival.</div>`;
+          return `<div style="margin-top:6px;color:var(--muted);">🔑 Your 6-digit delivery code was shown at checkout. Share it with the rider on arrival. If you lost it, contact Zelo support.</div>`;
         })()}
-        <div style="margin-top:6px;">Items: <strong>₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()}</strong> · Delivery: <strong>${Number(o.delivery_fee ?? 0) === 0 ? "Free" : "₦" + Number(o.delivery_fee).toLocaleString()}</strong> · Platform Fee: <strong>₦${Number(o.platform_fee ?? 0).toLocaleString()}</strong></div>
-        <div style="margin-top:4px;font-weight:800;">Total: ₦${Number(o.total_amount ?? 0).toLocaleString()}</div>
+        <div style="margin-top:6px;">Items: <strong>₦${subtotal.toLocaleString()}</strong> · Delivery: <strong>${deliveryFee === 0 ? "Free" : "₦" + deliveryFee.toLocaleString()}</strong> · Platform Fee: <strong>₦${platformFee.toLocaleString()}</strong></div>
+        <div style="margin-top:4px;font-weight:800;">Total: ₦${totalAmount.toLocaleString()}</div>
         ${o.pii_redacted ? `<div style="margin-top:6px;color:var(--muted);">🔒 Personal delivery address/phone redacted per 24h privacy policy.</div>` : ""}
       </div>
     </div>

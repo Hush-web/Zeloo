@@ -5,31 +5,7 @@ const ALLOWED_ORIGINS = new Set([
 
 const PLATFORM_FEE_NAIRA = 300;
 const FOOD_CATEGORY_RE = /\b(food|meal|restaurant|kitchen|shawarma|snack|bakery)\b/i;
-const ZONE_FEES_NAIRA = {
-  "Ado Ekiti • Campus": 800,
-  "Ado Ekiti • Okesa": 800,
-  "Ado Ekiti • Fajuyi": 800,
-  "Ado Ekiti • Ajilosun": 800,
-  "Ado Ekiti • Old Garage": 800,
-  "Ado Ekiti • Odo-Ado": 800,
-  "Ado Ekiti • Adebayo": 1000,
-  "Ado Ekiti • Basiri": 1000,
-  "Ado Ekiti • GRA": 1000,
-  "Ado Ekiti • Housing Estate": 1000,
-  "Ado Ekiti • Oke-Ila": 1000,
-  "Ado Ekiti • Dallimore": 1000,
-  "Ado Ekiti • Nova Road": 1000,
-  "Ado Ekiti • Ajebamidele": 1200,
-  "Ado Ekiti • Ureje": 1200,
-  "Ado Ekiti • Poly Road": 1200,
-  "Ado Ekiti • Omisanjana": 1200,
-  "Ado Ekiti • Ilokun": 1200,
-  "Iworoko": 1500,
-  "Ado Ekiti • EKSU Axis": 1500,
-  "Ado Ekiti • Awedele": 1500,
-  "Ado Ekiti • Ikere Road": 1500,
-  "Ado Ekiti • ABUAD Axis": 1800
-};
+const DEFAULT_VENDOR_DELIVERY_FEE_NAIRA = 1000;
 
 const TIER_ADD_NAIRA = { standard: 0, express: 400, bulk: 700 };
 const TIER_LABELS = {
@@ -364,7 +340,11 @@ async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyBy
     vendor.delivery_fee !== undefined &&
     vendor.delivery_fee !== "" &&
     !Number.isNaN(Number(vendor.delivery_fee));
-  const baseVendorFee = hasVendorFee ? Math.max(0, Math.round(Number(vendor.delivery_fee))) : 1000;
+  // Delivery is always the vendor's own base fee plus the selected speed tier.
+  // Zone tables are not used: they caused the old hardcoded ₦600/₦800 mismatch.
+  const baseVendorFee = hasVendorFee
+    ? Math.max(0, Math.round(Number(vendor.delivery_fee)))
+    : DEFAULT_VENDOR_DELIVERY_FEE_NAIRA;
   const deliveryFee = baseVendorFee + TIER_ADD_NAIRA[courierTier];
   const courierName = `${TIER_LABELS[courierTier]} (${deliveryZone || "Ado Ekiti"})`;
   const totalAmount = subtotal + deliveryFee + PLATFORM_FEE_NAIRA;
@@ -604,7 +584,9 @@ export default {
             method: "PATCH",
             headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
             body: JSON.stringify({
-              status: "delivered",
+              // `status` is a legacy column that does not exist in the live
+              // schema. Writing it made this PATCH fail with 400 even after a
+              // valid delivery code was entered.
               dispatch_status: "delivered",
               delivery_code: codeHash,
               delivery_code_verified: true,

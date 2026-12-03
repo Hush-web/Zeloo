@@ -20,6 +20,7 @@ const statusFilter = document.getElementById("statusFilter");
 
 let allOrders = [];
 let allStores = [];
+let pendingVerify = null;
 
 function waLink(phone, text) {
   const clean = (phone || "").replace(/\D/g, "");
@@ -27,8 +28,75 @@ function waLink(phone, text) {
   return clean ? `https://wa.me/${clean}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
 }
 
+function itemsSummary(order) {
+  const items = Array.isArray(order?.items) ? order.items : [];
+  if (items.length === 0) return "Items";
+  return items.map(i => `${i.qty ?? 1}× ${i.name ?? "Item"}`).join(", ");
+}
+
+async function getFreshAccessToken(forceRefresh = false) {
+  try {
+    let { data: { session } } = await sb.auth.getSession();
+    const expiresSoon =
+      session?.expires_at && session.expires_at * 1000 < Date.now() + 60_000;
+
+    if (forceRefresh || !session?.access_token || expiresSoon) {
+      const { data, error } = await sb.auth.refreshSession();
+      if (!error && data?.session) session = data.session;
+    }
+
+    return session?.access_token || "";
+  } catch (err) {
+    console.warn("Could not refresh admin session:", err);
+    return "";
+  }
+}
+
+async function postDeliveryVerification(orderId, code) {
+  const workerUrl = String((window.ZELO_CONFIG || {}).WORKER_URL || "").replace(/\/$/, "");
+  if (!workerUrl) {
+    return { status: 0, data: { error: "Verification service is not configured" } };
+  }
+
+  let last = { status: 0, data: { error: "Verification service unavailable" } };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await getFreshAccessToken(attempt > 0);
+    if (!token) {
+      return { status: 401, data: { error: "Your session has expired. Please sign in again." } };
+    }
+
+    try {
+      const res = await fetch(`${workerUrl}/api/verify-delivery`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ orderId, code })
+      });
+      const data = await res.json().catch(() => ({}));
+      last = { status: res.status, data };
+      if (res.status !== 401) return last;
+    } catch (err) {
+      return { status: 0, data: { error: err.message } };
+    }
+  }
+
+  return last;
+}
+
 async function checkAdmin(user) {
   if (!user) {
+    loginView.classList.remove("hidden");
+    dashView.classList.add("hidden");
+    sessionBar.classList.add("hidden");
+    return;
+  }
+
+  // Refresh an expired/near-expiry JWT before the RLS-protected admin query.
+  const token = await getFreshAccessToken();
+  if (!token) {
+    loginMsg.textContent = "Your session expired. Please sign in again.";
     loginView.classList.remove("hidden");
     dashView.classList.add("hidden");
     sessionBar.classList.add("hidden");
@@ -55,28 +123,75 @@ async function checkAdmin(user) {
   loginView.classList.add("hidden");
   dashView.classList.remove("hidden");
   await loadAll();
+
+  // If an admin signed back in after a 401 during delivery verification,
+  // retry the saved code automatically instead of making them type it again.
+  if (pendingVerify) {
+    const pending = pendingVerify;
+    pendingVerify = null;
+    const result = await postDeliveryVerification(pending.orderId, pending.code);
+    if (result.status >= 200 && result.status < 300) {
+      alert("Signed in and delivery confirmed.");
+      await loadAll();
+    } else if (result.status === 401) {
+      pendingVerify = pending;
+      alert("Your session is still expired. Please sign in again.");
+    } else {
+      alert("Could not verify the saved delivery code: " + (result.data?.error || "Unknown error"));
+    }
+  }
 }
 
 async function loadAll() {
+  // Only select columns that exist in the live schema. The old query asked
+  // for orders.status / items_summary / delivery_area / items_total, which do
+  // not exist, so PostgREST rejected the whole request and the dashboard
+  // silently showed 0 orders.
   const [ordersRes, storesRes] = await Promise.all([
-    sb.from("orders").select("id,vendor_id,status,dispatch_status,items_summary,delivery_area,delivery_zone,courier_name,subtotal,items_total,total_amount,delivery_fee,buyer_phone,pii_redacted,delivery_code_verified,created_at").order("created_at", { ascending: false }),
+    sb.from("orders").select("id,vendor_id,order_code,dispatch_status,items,delivery_zone,courier_name,subtotal,total_amount,delivery_fee,buyer_name,buyer_phone,delivery_address,delivery_note,rider_info,pii_redacted,delivery_code_verified,created_at").order("created_at", { ascending: false }),
     sb.from("vendors").select("*")
   ]);
 
-  allOrders = ordersRes.data || [];
-  allStores = storesRes.data || [];
+  if (ordersRes.error) {
+    console.error("Admin order load failed:", ordersRes.error);
+  }
+  if (storesRes.error) {
+    console.error("Admin store load failed:", storesRes.error);
+  }
+
+  allOrders = ordersRes.error ? [] : (ordersRes.data || []);
+  allStores = storesRes.error ? [] : (storesRes.data || []);
 
   document.getElementById("statOrders").textContent = allOrders.length;
-  document.getElementById("statPendingCode").textContent = allOrders.filter(o => !o.delivery_code_verified).length;
-  document.getElementById("statStores").textContent = allStores.length;
+  document.getElementById("statPendingCode").textContent = allOrders.filter(
+    o => o.dispatch_status !== "delivered" && !o.delivery_code_verified
+  ).length;
+  document.getElementById("statStores").textContent = allStores.filter(s => s.is_active === true).length;
 
-  renderOrders();
-  renderStores();
+  if (ordersRes.error) {
+    ordersList.innerHTML = `<p class="muted">Could not load orders: ${escapeHtml(ordersRes.error.message || "database error")}</p>`;
+  } else {
+    renderOrders();
+  }
+
+  if (storesRes.error) {
+    storesList.innerHTML = `<p class="muted">Could not load stores: ${escapeHtml(storesRes.error.message || "database error")}</p>`;
+  } else {
+    renderStores();
+  }
 }
 
 function renderOrders() {
   const filterVal = statusFilter.value;
-  const rows = filterVal === "all" ? allOrders : allOrders.filter(o => (o.status || "pending") === filterVal);
+  const rows = filterVal === "all"
+    ? allOrders
+    : allOrders.filter(o => {
+        const current = o.dispatch_status || "paid";
+        // Treat the initial "pending" state as "Paid / New" too.
+        return filterVal === "paid"
+          ? current === "paid" || current === "pending"
+          : current === filterVal;
+      });
 
   if (!rows.length) {
     ordersList.innerHTML = `<p class="muted">No orders match this filter.</p>`;
@@ -85,30 +200,33 @@ function renderOrders() {
 
   ordersList.innerHTML = rows.map(o => {
     const store = allStores.find(s => String(s.id) === String(o.vendor_id)) || {};
-    const orderRef = String(o.id || "").slice(0, 8);
+    const orderRef = String(o.order_code || o.id || "").slice(0, 16);
+    const dispatchStatus = o.dispatch_status || "paid";
+    const itemsText = itemsSummary(o);
     const codeBadge = o.delivery_code_verified
       ? `<span class="badge ok">Delivery code verified</span>`
       : `<span class="badge warn">Delivery code pending</span>`;
 
-    const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${o.items_summary || "Items"}. Buyer area: ${o.delivery_area || "Ado-Ekiti"}. Please confirm prep.`;
-      const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_area || o.delivery_zone || "Ado-Ekiti"}. Rider payout: ₦${Number(o.delivery_fee || 0)} (Paid upfront; nothing to collect from buyer).`;
+    const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${itemsText}. Buyer area: ${o.delivery_zone || "Ado-Ekiti"}. Please confirm prep.`;
+    const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_zone || "Ado-Ekiti"}. Rider payout: ₦${Number(o.delivery_fee || 0)} (Paid upfront; nothing to collect from buyer).`;
 
     return `
       <div class="order-item">
         <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px;">
           <strong>Order #${escapeHtml(orderRef)} · ${escapeHtml(store.name || "Store")}</strong>
           <div>
-            <span class="badge">${escapeHtml(o.status || "pending")}</span>
+            <span class="badge">${escapeHtml(dispatchStatus.replaceAll("_", " "))}</span>
             ${codeBadge}
           </div>
         </div>
-        <p class="muted" style="margin:8px 0 4px;">
-          Items: <strong>₦${Number(o.subtotal ?? o.items_total ?? o.total_amount ?? 0).toLocaleString()}</strong> ·
+        <p class="muted" style="margin:8px 0 4px;">${escapeHtml(itemsText)}</p>
+        <p class="muted" style="margin:0 0 4px;">
+          Items: <strong>₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()}</strong> ·
           Courier: <strong>${escapeHtml(o.courier_name || "3rd-Party Rider")}</strong> ·
           Rider payout (prepaid): <strong>₦${Number(o.delivery_fee ?? 0).toLocaleString()}</strong> · Platform fee: <strong>₦300</strong>
         </p>
         <p class="muted" style="margin:0;">
-          Zone/Area: ${escapeHtml(o.delivery_zone || o.delivery_area || "—")} ·
+          Zone/Area: ${escapeHtml(o.delivery_zone || "—")} ·
           Buyer phone: ${o.pii_redacted ? "🔒 Redacted (24h)" : escapeHtml(o.buyer_phone || "Not provided")}
         </p>
         <div class="row-actions">
@@ -131,37 +249,31 @@ function renderOrders() {
 
 window.verifyAndDeliver = async function(orderId) {
   const entered = prompt("Enter buyer's 6-digit delivery code to confirm handoff (older orders may be 4 digits):");
-  if (!entered) return;
+  if (entered === null) return;
 
-  const cfg = window.ZELO_CONFIG || {};
-  const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
-  const { data: sessData } = await sb.auth.getSession();
-  const token = sessData?.session?.access_token || "";
-
-  if (!workerUrl || !token) {
-    alert("Cannot verify delivery right now. Please sign in again.");
+  const code = entered.trim();
+  if (!/^\d{4,6}$/.test(code)) {
+    alert("Enter the buyer's 6-digit delivery code (older orders may use 4 digits).");
     return;
   }
 
-  try {
-    const res = await fetch(`${workerUrl}/api/verify-delivery`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({ orderId, code: entered.trim() })
-    });
-    const result = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      alert(result.error || "Could not verify delivery code.");
-      return;
-    }
-  } catch (err) {
-    alert("Could not verify delivery code: " + err.message);
+  const result = await postDeliveryVerification(orderId, code);
+
+  if (result.status === 401) {
+    // Keep the code so it can be retried after the admin signs back in.
+    pendingVerify = { orderId, code };
+    alert("Your admin session expired. Please sign in again. The delivery code has been saved and will be retried automatically.");
+    await sb.auth.signOut();
+    await checkAdmin(null);
     return;
   }
 
+  if (result.status < 200 || result.status >= 300) {
+    alert(result.data?.error || "Could not verify delivery code.");
+    return;
+  }
+
+  pendingVerify = null;
   await loadAll();
 };
 
@@ -235,4 +347,12 @@ storesList.addEventListener("click", (event) => {
   if (btn) toggleStore(btn.getAttribute("data-store-id"), btn.getAttribute("data-next") === "true");
 });
 
-sb.auth.getSession().then(({ data }) => checkAdmin(data.session?.user || null));
+(async () => {
+  const token = await getFreshAccessToken();
+  if (!token) {
+    await checkAdmin(null);
+    return;
+  }
+  const { data: { session } } = await sb.auth.getSession();
+  await checkAdmin(session?.user || null);
+})();

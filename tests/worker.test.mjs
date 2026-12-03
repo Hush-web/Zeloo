@@ -239,13 +239,17 @@ await withFetch(
 
 // Delivery verification
 const orderRow = { id: "order-1", vendor_id: "v1", delivery_code: "1234", delivery_code_verified: false };
+let deliveryPatchBody = null;
 function deliveryStubs({ admin = [], vendorRows = [{ id: "v1" }], patchOk = true, order = orderRow } = {}) {
   return async (url, opts = {}) => {
     const u = String(url);
     if (u.includes("/auth/v1/user")) return json({ id: "user-1", email: "vendor@example.com" });
     if (u.includes("/rest/v1/admin_users")) return json(admin);
     if (u.includes("/rest/v1/vendors")) return json(vendorRows);
-    if (u.includes("/rest/v1/orders") && (opts.method || "GET") === "PATCH") return new Response(null, { status: patchOk ? 204 : 500 });
+    if (u.includes("/rest/v1/orders") && (opts.method || "GET") === "PATCH") {
+      deliveryPatchBody = opts.body ? JSON.parse(opts.body) : null;
+      return new Response(null, { status: patchOk ? 204 : 500 });
+    }
     if (u.includes("/rest/v1/orders")) return json([order]);
     return json({}, 404);
   };
@@ -269,6 +273,11 @@ await withFetch(deliveryStubs({ order: hashedRow }), async () => {
   res = await call("/api/verify-delivery", { method: "POST", headers: authHeaders, body: JSON.stringify({ orderId: "order-h", code: hashedCode }), env });
   body = await res.json();
   check("verify-delivery accepts hashed six-digit code", res.status === 200 && body.ok === true, `status ${res.status} ${JSON.stringify(body)}`);
+  check(
+    "verify-delivery writes dispatch_status only (no legacy status column)",
+    deliveryPatchBody?.dispatch_status === "delivered" && !("status" in (deliveryPatchBody || {})),
+    JSON.stringify(deliveryPatchBody)
+  );
 });
 
 await withFetch(deliveryStubs({ vendorRows: [] }), async () => {
@@ -310,6 +319,57 @@ await withFetch(
     );
   }
 );
+
+// Regression: vendor base fee + selected speed tier, not a zone/hardcoded fee.
+for (const scenario of [
+  {
+    name: "quote uses vendor base fee + bulk tier",
+    vendorFee: 1000,
+    tier: "bulk",
+    expectedDelivery: 1700,
+    expectedTotal: 4000
+  },
+  {
+    name: "quote falls back to 1000 when vendor fee is null",
+    vendorFee: null,
+    tier: "standard",
+    expectedDelivery: 1000,
+    expectedTotal: 3300
+  },
+  {
+    name: "quote respects a free vendor fee and adds express tier",
+    vendorFee: 0,
+    tier: "express",
+    expectedDelivery: 400,
+    expectedTotal: 2700
+  }
+]) {
+  await withFetch(
+    async (url) => {
+      const s = String(url);
+      if (s.includes("/rest/v1/vendors")) {
+        return json([{ ...quoteVendor, delivery_fee: scenario.vendorFee }]);
+      }
+      if (s.includes("/rest/v1/products")) return json([product]);
+      return json({}, 404);
+    },
+    async () => {
+      res = await call("/api/quote", {
+        method: "POST",
+        body: JSON.stringify({ ...quoteBody, courierTier: scenario.tier }),
+        env: quoteEnv
+      });
+      body = await res.json();
+      check(
+        scenario.name,
+        res.status === 200 &&
+          body.deliveryFee === scenario.expectedDelivery &&
+          body.totalAmount === scenario.expectedTotal,
+        JSON.stringify(body)
+      );
+    }
+  );
+}
 
 await withFetch(
   async (url) => {
