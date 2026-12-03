@@ -9,7 +9,10 @@ const entries = [
   ["/index.html", "index.html", "text/html; charset=utf-8"],
   ["/vendor.html", "vendor.html", "text/html; charset=utf-8"],
   ["/admin.html", "admin.html", "text/html; charset=utf-8"],
-  ["/config.js", "config.js", "application/javascript; charset=utf-8"]
+  ["/config.js", "config.js", "application/javascript; charset=utf-8"],
+  ["/app.js", "app.js", "application/javascript; charset=utf-8"],
+  ["/vendor.js", "vendor.js", "application/javascript; charset=utf-8"],
+  ["/admin.js", "admin.js", "application/javascript; charset=utf-8"]
 ];
 
 const files = {};
