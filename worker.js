@@ -4,7 +4,7 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 const PLATFORM_FEE_NAIRA = 300;
-const FOOD_CATEGORY_RE = /(food|meal|restaurant|kitchen|drink|beverage|snack|bakery|grocery)/i;
+const FOOD_CATEGORY_RE = /\b(food|meal|restaurant|kitchen|shawarma|snack|bakery)\b/i;
 const ZONE_FEES_NAIRA = {
   "Ado Ekiti • Campus": 800,
   "Ado Ekiti • Okesa": 800,
@@ -39,7 +39,11 @@ const TIER_LABELS = {
 };
 
 function getVendorFeeRate(category) {
-  return FOOD_CATEGORY_RE.test(String(category || "")) ? 0.15 : 0.10;
+  const c = String(category || "").trim().toLowerCase();
+  if (c === "food" || c.includes("food") || c.includes("meal") || c.includes("shawarma") || c.includes("restaurant")) {
+    return 0.15;
+  }
+  return 0.10;
 }
 
 function getCorsHeaders(request) {

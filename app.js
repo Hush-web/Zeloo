@@ -62,21 +62,24 @@ function renderPills() {
 
 function setCat(c) {
   activeCat = c;
-  document.getElementById("cycleZoneBtn").addEventListener("click", cycleZone);
-document.getElementById("searchInput").addEventListener("input", renderFeed);
-document.getElementById("searchBtn").addEventListener("click", renderFeed);
-document.getElementById("shareStoreBtn").addEventListener("click", shareStore);
-document.getElementById("lookupOrderBtn").addEventListener("click", () => lookupOrder());
-document.getElementById("openCheckoutBtn").addEventListener("click", openCheckout);
-document.getElementById("sheetBg").addEventListener("click", (e) => { if (e.target === e.currentTarget) closeCheckout(); });
-document.getElementById("closeCheckoutBtn").addEventListener("click", closeCheckout);
-document.getElementById("clearCartBtn").addEventListener("click", clearCart);
-document.getElementById("custZone").addEventListener("change", syncZoneFromCheckout);
-document.getElementById("courierTier").addEventListener("change", syncCart);
-document.getElementById("paystackBtn").addEventListener("click", triggerPaystack);
-
-renderPills();
+  renderPills();
   renderFeed();
+}
+
+function bindControls() {
+  const byId = (id) => document.getElementById(id);
+  byId("cycleZoneBtn")?.addEventListener("click", cycleZone);
+  byId("searchInput")?.addEventListener("input", renderFeed);
+  byId("searchBtn")?.addEventListener("click", renderFeed);
+  byId("shareStoreBtn")?.addEventListener("click", shareStore);
+  byId("lookupOrderBtn")?.addEventListener("click", () => lookupOrder());
+  byId("openCheckoutBtn")?.addEventListener("click", openCheckout);
+  byId("sheetBg")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeCheckout(); });
+  byId("closeCheckoutBtn")?.addEventListener("click", closeCheckout);
+  byId("clearCartBtn")?.addEventListener("click", clearCart);
+  byId("custZone")?.addEventListener("change", syncZoneFromCheckout);
+  byId("courierTier")?.addEventListener("change", syncCart);
+  byId("paystackBtn")?.addEventListener("click", triggerPaystack);
 }
 
 async function loadMarketplace() {
@@ -561,6 +564,7 @@ document.addEventListener("click", (event) => {
   }
 });
 
+bindControls();
 renderPills();
 syncCart();
 loadMarketplace();
