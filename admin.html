@@ -177,12 +177,8 @@
           <div id="statStores" class="stat-val">0</div>
         </div>
         <div class="card" style="margin-bottom:0;">
-          <div class="stat-label">Vendor Earnings</div>
-          <div id="statVendorEarnings" class="stat-val">₦0</div>
-        </div>
-        <div class="card" style="margin-bottom:0;">
-          <div class="stat-label">Pending Payouts</div>
-          <div id="statPendingPayouts" class="stat-val">₦0</div>
+          <div class="stat-label">Vendors</div>
+          <div id="statVendors" class="stat-val">0</div>
         </div>
         <div class="card" style="margin-bottom:0;">
           <div class="stat-label">Listings</div>
@@ -225,8 +221,16 @@
 
         <div class="card">
           <h3 style="margin-top:0;">Vendors &amp; Storefronts</h3>
-          <p class="muted" style="margin-top:0;">Review vendor status, earnings, pending payouts, listings, and opening hours. Pause or activate stores from here.</p>
+          <p class="muted" style="margin-top:0;">Click a vendor to open their earnings, payouts, listings, hours, and recent orders. Pause or activate stores from here.</p>
           <div id="storesList" class="muted">Loading stores...</div>
+        </div>
+
+        <div id="vendorDetailCard" class="card hidden">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
+            <h3 id="vendorDetailTitle" style="margin:0;">Vendor Details</h3>
+            <button type="button" id="closeVendorDetailBtn" class="secondary small">Close</button>
+          </div>
+          <div id="vendorDetailBody"></div>
         </div>
       </div>
 

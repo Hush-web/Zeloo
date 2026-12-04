@@ -37,6 +37,7 @@ function showAdminTab(tab) {
 let allOrders = [];
 let allStores = [];
 let allProducts = [];
+let selectedVendorId = null;
 let pendingVerify = null;
 let settlementSchemaReady = true;
 
@@ -148,14 +149,15 @@ function vendorSummary(vendorId) {
   const pendingPayout = delivered
     .filter(order => (order.payout_status || "pending") !== "paid")
     .reduce((sum, order) => sum + orderVendorPayable(order), 0);
-  const listings = allProducts.filter(product => String(product.vendor_id) === String(vendorId)).length;
+  const products = allProducts.filter(product => String(product.vendor_id) === String(vendorId));
   return {
     orders: orders.length,
     delivered: delivered.length,
     totalEarnings,
     pendingPayout,
     paidOut: Math.max(0, totalEarnings - pendingPayout),
-    listings
+    listings: products.length,
+    inStockListings: products.filter(product => product.in_stock !== false).length
   };
 }
 
@@ -409,12 +411,6 @@ async function loadAll() {
   allStores = storesRes.error ? [] : (storesRes.data || []);
   allProducts = productsRes.error ? [] : (productsRes.data || []);
 
-  const vendorEarnings = allOrders
-    .filter(order => (order.dispatch_status || "") === "delivered")
-    .reduce((sum, order) => sum + orderVendorPayable(order), 0);
-  const pendingPayouts = allOrders
-    .filter(order => (order.dispatch_status || "") === "delivered" && (order.payout_status || "pending") !== "paid")
-    .reduce((sum, order) => sum + orderVendorPayable(order), 0);
   const activeStores = allStores.filter(store => store.is_active === true);
 
   document.getElementById("statOrders").textContent = allOrders.length;
@@ -422,8 +418,7 @@ async function loadAll() {
     o => o.dispatch_status !== "delivered" && !o.delivery_code_verified
   ).length;
   document.getElementById("statStores").textContent = activeStores.length;
-  document.getElementById("statVendorEarnings").textContent = `₦${vendorEarnings.toLocaleString()}`;
-  document.getElementById("statPendingPayouts").textContent = `₦${pendingPayouts.toLocaleString()}`;
+  document.getElementById("statVendors").textContent = allStores.length;
   document.getElementById("statListings").textContent = allProducts.length;
   document.getElementById("statClosedStores").textContent = activeStores.filter(store => !isStoreOpenNow(store)).length;
 
@@ -440,6 +435,7 @@ async function loadAll() {
   }
 
   renderPayouts();
+  if (selectedVendorId) renderVendorDetail();
 }
 
 function renderOrders() {
@@ -613,7 +609,7 @@ function renderStores() {
       ? `${opening}–${closing} · ${workingDaysLabel(s)}`
       : "Hours not set";
     return `
-    <div class="order-item">
+    <div class="order-item" data-action="view-vendor" data-store-id="${escapeHtml(s.id)}" style="cursor:pointer;" title="Open ${escapeHtml(s.name)} details">
       <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start;">
         <div>
           <strong>${escapeHtml(s.name)}</strong>
@@ -621,6 +617,7 @@ function renderStores() {
           <div class="muted">${escapeHtml(s.address || "Ado-Ekiti")} · ${payout}</div>
           <div class="muted">Hours: ${escapeHtml(hours)}</div>
           <div class="muted">${summary.orders} order${summary.orders === 1 ? "" : "s"} · ${summary.delivered} delivered · ${summary.listings} listing${summary.listings === 1 ? "" : "s"}</div>
+          <div class="muted" style="margin-top:6px;color:var(--accent);font-weight:600;">View earnings &amp; details →</div>
         </div>
         <div style="text-align:right;min-width:190px;">
           <div style="font-size:1.15rem;font-weight:800;">₦${summary.totalEarnings.toLocaleString()}</div>
@@ -634,6 +631,136 @@ function renderStores() {
     </div>
   `;
   }).join("");
+}
+
+function formatAdminDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString();
+}
+
+function showVendorDetail(vendorId) {
+  selectedVendorId = vendorId;
+  renderVendorDetail();
+  document.getElementById("vendorDetailCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function hideVendorDetail() {
+  selectedVendorId = null;
+  document.getElementById("vendorDetailCard")?.classList.add("hidden");
+}
+
+function renderVendorDetail() {
+  const card = document.getElementById("vendorDetailCard");
+  const body = document.getElementById("vendorDetailBody");
+  const title = document.getElementById("vendorDetailTitle");
+  if (!card || !body || !title) return;
+
+  const store = selectedVendorId
+    ? allStores.find(item => String(item.id) === String(selectedVendorId))
+    : null;
+  if (!store) {
+    card.classList.add("hidden");
+    return;
+  }
+
+  const summary = vendorSummary(store.id);
+  const active = store.is_active === true;
+  const openNow = isStoreOpenNow(store);
+  const payoutReady = Boolean(store.paystack_subaccount_code);
+  const blocked = !active && !payoutReady;
+  const stateLabel = !active
+    ? (payoutReady ? "Paused" : "Pending review")
+    : (openNow ? "Open now" : "Closed now");
+  const stateClass = active ? (openNow ? "ok" : "warn") : "";
+  const orders = allOrders.filter(order => String(order.vendor_id) === String(store.id));
+  const products = allProducts.filter(product => String(product.vendor_id) === String(store.id));
+  const opening = String(store.opening_time || "").slice(0, 5);
+  const closing = String(store.closing_time || "").slice(0, 5);
+  const hours = opening && closing
+    ? `${opening}–${closing} · ${workingDaysLabel(store)}`
+    : "Hours not set";
+  const accountNumber = String(store.payout_acct_number || "").trim();
+  const accountDisplay = accountNumber || (store.payout_acct_last4 ? `****${store.payout_acct_last4}` : "Not set");
+
+  title.textContent = store.name;
+
+  const statBox = (label, value) => `
+    <div class="order-item" style="margin:0;padding:10px;">
+      <div class="stat-label">${escapeHtml(label)}</div>
+      <div style="font-size:1.05rem;font-weight:700;margin-top:4px;">${escapeHtml(value)}</div>
+    </div>
+  `;
+
+  const orderCards = orders.slice(0, 20).map(order => {
+    const status = order.dispatch_status || "paid";
+    const payoutStatus = order.payout_status || "pending";
+    return `
+      <div class="order-item" style="padding:10px;">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;">
+          <strong>#${escapeHtml(String(order.order_code || order.id || "").slice(0, 16))}</strong>
+          <span class="badge">${escapeHtml(status.replaceAll("_", " "))}</span>
+        </div>
+        <div class="muted" style="margin-top:4px;">${escapeHtml(itemsSummary(order))}</div>
+        <div class="muted" style="margin-top:4px;">
+          Items ₦${Number(order.subtotal ?? order.total_amount ?? 0).toLocaleString()} ·
+          Vendor payout ₦${orderVendorPayable(order).toLocaleString()} ·
+          Payout: ${escapeHtml(String(payoutStatus).replaceAll("_", " "))}
+        </div>
+        <div class="muted" style="margin-top:4px;">${escapeHtml(formatAdminDate(order.created_at))}</div>
+      </div>
+    `;
+  }).join("");
+
+  const listingCards = products.map(product => `
+    <div class="order-item" style="padding:10px;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;">
+        <strong>${escapeHtml(product.name || "Item")}</strong>
+        <span class="badge ${product.in_stock === false ? "warn" : "ok"}">${product.in_stock === false ? "Out of stock" : "In stock"}</span>
+      </div>
+      <div class="muted" style="margin-top:4px;">₦${Number(product.price || 0).toLocaleString()} · ${escapeHtml(product.category || "General")}</div>
+    </div>
+  `).join("");
+
+  body.innerHTML = `
+    <div class="order-item" style="margin-top:0;">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start;">
+        <div>
+          <span class="badge ${stateClass}">${escapeHtml(stateLabel)}</span>
+          <div class="muted" style="margin-top:6px;">${escapeHtml(store.address || "Ado-Ekiti")}</div>
+          <div class="muted">Hours: ${escapeHtml(hours)}</div>
+          <div class="muted">Payout: ${escapeHtml(store.payout_bank || "Bank not set")} · ${escapeHtml(store.payout_acct_name || "Account name missing")} · ${escapeHtml(accountDisplay)}</div>
+          <div class="muted">Paystack subaccount: ${escapeHtml(store.paystack_subaccount_code || "Not created")}</div>
+        </div>
+        <div class="row-actions" style="margin-top:0;">
+          <button type="button" class="secondary small" data-action="toggle-store" data-store-id="${escapeHtml(store.id)}" data-next="${active ? "false" : "true"}" ${blocked ? "disabled" : ""}>
+            ${active ? "Pause Store" : (payoutReady ? "Approve & Activate" : "Payout setup pending")}
+          </button>
+          ${accountNumber ? `<button type="button" class="secondary small" data-action="copy-account" data-account="${escapeHtml(accountNumber)}">Copy Account</button>` : ""}
+          <button type="button" class="secondary small" data-action="open-payouts">Payouts &amp; Ledger</button>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:12px;">
+      ${statBox("Total earned", `₦${summary.totalEarnings.toLocaleString()}`)}
+      ${statBox("Pending payout", `₦${summary.pendingPayout.toLocaleString()}`)}
+      ${statBox("Paid out", `₦${summary.paidOut.toLocaleString()}`)}
+      ${statBox("Orders", String(summary.orders))}
+      ${statBox("Delivered", String(summary.delivered))}
+      ${statBox("Listings", `${summary.inStockListings}/${summary.listings} in stock`)}
+    </div>
+
+    ${settlementSchemaReady ? "" : `<p class="muted" style="margin-top:10px;">Settlement columns are unavailable. Run <code>supabase/migrations/20261204_manual_payouts.sql</code> for payout tracking.</p>`}
+
+    <h4 style="margin:16px 0 8px;">Recent Orders</h4>
+    ${orders.length ? orderCards : `<p class="muted">No orders for this vendor yet.</p>`}
+    ${orders.length > 20 ? `<p class="muted">Showing the latest 20 of ${orders.length} orders.</p>` : ""}
+
+    <h4 style="margin:16px 0 8px;">Listings</h4>
+    ${products.length ? listingCards : `<p class="muted">No listings for this vendor yet.</p>`}
+  `;
+  card.classList.remove("hidden");
 }
 
 function renderPayouts() {
@@ -857,8 +984,38 @@ ordersList.addEventListener("click", (event) => {
 });
 
 storesList.addEventListener("click", (event) => {
-  const btn = event.target.closest('[data-action="toggle-store"]');
-  if (btn) toggleStore(btn.getAttribute("data-store-id"), btn.getAttribute("data-next") === "true");
+  const toggleBtn = event.target.closest('[data-action="toggle-store"]');
+  if (toggleBtn) {
+    toggleStore(toggleBtn.getAttribute("data-store-id"), toggleBtn.getAttribute("data-next") === "true");
+    return;
+  }
+
+  const vendorCard = event.target.closest('[data-action="view-vendor"]');
+  if (vendorCard) {
+    showVendorDetail(vendorCard.getAttribute("data-store-id"));
+  }
+});
+
+document.getElementById("closeVendorDetailBtn").addEventListener("click", hideVendorDetail);
+
+document.getElementById("vendorDetailBody").addEventListener("click", (event) => {
+  const toggleBtn = event.target.closest('[data-action="toggle-store"]');
+  if (toggleBtn) {
+    toggleStore(toggleBtn.getAttribute("data-store-id"), toggleBtn.getAttribute("data-next") === "true");
+    return;
+  }
+
+  const copyBtn = event.target.closest('[data-action="copy-account"]');
+  if (copyBtn) {
+    copyTextToClipboard(copyBtn.getAttribute("data-account"), "Vendor account number copied.");
+    return;
+  }
+
+  const payoutsBtn = event.target.closest('[data-action="open-payouts"]');
+  if (payoutsBtn) {
+    showAdminTab("payouts");
+    renderPayouts();
+  }
 });
 
 vendorPayoutsList.addEventListener("click", (event) => {
