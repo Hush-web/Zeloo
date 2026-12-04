@@ -461,59 +461,69 @@ function renderOrders() {
     const dispatchStatus = o.dispatch_status || "paid";
     const itemsText = itemsSummary(o);
     const codeBadge = o.delivery_code_verified
-      ? `<span class="badge ok">Delivery code verified</span>`
-      : `<span class="badge warn">Delivery code pending</span>`;
+      ? `<span class="badge ok">Code verified</span>`
+      : `<span class="badge warn">Code pending</span>`;
+    const riderName = riderNameFor(o);
+    const riderPhone = riderPhoneFor(o);
+    const hasRider = Boolean(o.rider_name || o.rider_phone || o.rider_info);
+    const riderLabel = hasRider
+      ? `${riderName}${riderPhone ? ` (${riderPhone})` : ""}`
+      : "Unassigned";
+    const buyerPhone = o.pii_redacted ? "Redacted (24h)" : (o.buyer_phone || "Not provided");
 
     const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${itemsText}. Buyer area: ${o.delivery_zone || "Ado-Ekiti"}. Please confirm prep.`;
     const riderText = `Zelo Pickup #${orderRef} via ${o.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${o.delivery_zone || "Ado-Ekiti"}. Rider fee collected: ₦${Number(o.delivery_fee || 0)} (Zelo owes rider; nothing to collect from buyer).`;
 
     return `
-      <div class="order-item">
-        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px;">
-          <strong>Order #${escapeHtml(orderRef)} · ${escapeHtml(store.name || "Store")}</strong>
+      <div class="order-item compact">
+        <div class="order-head">
           <div>
+            <div class="order-title">#${escapeHtml(orderRef)} · ${escapeHtml(store.name || "Store")}</div>
+            <div class="order-meta">${escapeHtml(itemsText)}</div>
+            <div class="order-meta"><strong>Buyer:</strong> ${escapeHtml(buyerPhone)} · <strong>Zone:</strong> ${escapeHtml(o.delivery_zone || "—")}</div>
+            <div class="rider-line">Rider: <strong>${escapeHtml(riderLabel)}</strong></div>
+          </div>
+          <div class="order-badges">
             <span class="badge">${escapeHtml(dispatchStatus.replaceAll("_", " "))}</span>
             ${codeBadge}
           </div>
         </div>
-        <p class="muted" style="margin:8px 0 4px;">${escapeHtml(itemsText)}</p>
-        <p class="muted" style="margin:0 0 4px;">
-          Items: <strong>₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()}</strong> ·
-          Vendor payable: <strong>₦${orderVendorPayable(o).toLocaleString()}</strong> ·
-          Courier: <strong>${escapeHtml(o.courier_name || "3rd-Party Rider")}</strong> ·
-          Rider fee collected: <strong>₦${Number(o.delivery_fee ?? 0).toLocaleString()}</strong> (Zelo owes rider)
-        </p>
-        <p class="muted" style="margin:0;">
-          Zone/Area: ${escapeHtml(o.delivery_zone || "—")} ·
-          Rider: ${escapeHtml(riderNameFor(o))}${riderPhoneFor(o) ? ` (${escapeHtml(riderPhoneFor(o))})` : ""} ·
-          Buyer phone: ${o.pii_redacted ? "🔒 Redacted (24h)" : escapeHtml(o.buyer_phone || "Not provided")}
-        </p>
-        <div class="row-actions" style="align-items:flex-end;">
-          <div style="flex:1;min-width:150px;">
-            <label class="muted" style="display:block;margin-bottom:4px;">Rider name</label>
-            <input type="text" id="admin_rider_name_${escapeHtml(o.id)}" value="${escapeHtml(o.rider_name || "")}" placeholder="e.g. Musa">
-          </div>
-          <div style="flex:1;min-width:150px;">
-            <label class="muted" style="display:block;margin-bottom:4px;">Rider phone</label>
-            <input type="tel" id="admin_rider_phone_${escapeHtml(o.id)}" value="${escapeHtml(o.rider_phone || "")}" placeholder="e.g. 08031234567">
-          </div>
-          <button type="button" class="secondary small" data-action="save-rider" data-order-id="${escapeHtml(o.id)}">
-            Save rider
-          </button>
+        <div class="order-meta" style="margin-top:4px;">
+          Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} ·
+          Vendor payable ₦${orderVendorPayable(o).toLocaleString()} ·
+          Rider fee ₦${Number(o.delivery_fee ?? 0).toLocaleString()}
         </div>
-        <div class="row-actions">
-          <a href="${escapeHtml(waLink(store.phone || store.whatsapp_phone, vendorText))}" target="_blank" rel="noopener">
-            <button type="button" class="secondary small">WhatsApp Vendor</button>
-          </a>
-          <a href="${escapeHtml(waLink("", riderText))}" target="_blank" rel="noopener">
-            <button type="button" class="secondary small">WhatsApp Rider Dispatch</button>
-          </a>
-          ${!o.delivery_code_verified ? `
-            <button type="button" class="small" data-action="verify-deliver" data-order-id="${escapeHtml(o.id)}">
-              Verify Code & Mark Delivered
+        <details class="dispatch-details">
+          <summary>${hasRider ? "Edit Dispatch" : "Assign / Dispatch"}</summary>
+          <div class="dispatch-grid">
+            <div>
+              <label>Rider name</label>
+              <input type="text" id="admin_rider_name_${escapeHtml(o.id)}" value="${escapeHtml(o.rider_name || "")}" placeholder="e.g. Musa">
+            </div>
+            <div>
+              <label>Rider phone</label>
+              <input type="tel" id="admin_rider_phone_${escapeHtml(o.id)}" value="${escapeHtml(o.rider_phone || "")}" placeholder="e.g. 08031234567">
+            </div>
+            <button type="button" class="secondary small" data-action="save-rider" data-order-id="${escapeHtml(o.id)}">
+              Save rider
             </button>
-          ` : ""}
-        </div>
+          </div>
+          <div class="row-actions">
+            <a href="${escapeHtml(waLink(store.phone || store.whatsapp_phone, vendorText))}" target="_blank" rel="noopener">
+              <button type="button" class="secondary small">WhatsApp Vendor</button>
+            </a>
+            <a href="${escapeHtml(waLink("", riderText))}" target="_blank" rel="noopener">
+              <button type="button" class="secondary small">WhatsApp Rider Dispatch</button>
+            </a>
+          </div>
+        </details>
+        ${!o.delivery_code_verified ? `
+          <div class="row-actions" style="margin-top:6px;">
+            <button type="button" class="small" data-action="verify-deliver" data-order-id="${escapeHtml(o.id)}">
+              Verify Code &amp; Mark Delivered
+            </button>
+          </div>
+        ` : ""}
       </div>
     `;
   }).join("");
@@ -776,41 +786,54 @@ function renderVendorPayouts() {
 
   const groups = buildVendorPayoutGroups();
   if (!groups.length) {
-    vendorPayoutsList.innerHTML = `<p class="muted">No pending vendor payouts. Every delivered order is settled.</p>`;
+    vendorPayoutsList.innerHTML = `<div class="table-empty">No pending vendor payouts. Every delivered order is settled.</div>`;
     return;
   }
 
-  vendorPayoutsList.innerHTML = groups.map(group => {
-    const store = allStores.find(s => String(s.id) === String(group.vendorId)) || {};
-    const bank = store.payout_bank || "Bank not set";
-    const acctName = store.payout_acct_name || "Account name missing";
-    const last4 = store.payout_acct_last4 ? `****${store.payout_acct_last4}` : "****----";
-    const accountNumber = String(store.payout_acct_number || "").trim();
-    const accountDisplay = accountNumber || last4;
-    const copyBtn = accountNumber
-      ? `<button type="button" class="secondary small" data-action="copy-account" data-account="${escapeHtml(accountNumber)}">Copy</button>`
-      : `<button type="button" class="secondary small" disabled title="Vendor must re-save payout details to store the full account number">Copy</button>`;
-    return `
-      <div class="order-item" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;">
-        <div>
-          <strong>${escapeHtml(store.name || "Vendor")}</strong>
-          <div class="muted">${escapeHtml(bank)} · ${escapeHtml(acctName)} · ${escapeHtml(last4)}</div>
-          <div class="account-row muted">
-            <span>Account: <code>${escapeHtml(accountDisplay)}</code></span>
-            ${copyBtn}
-          </div>
-          ${accountNumber ? "" : `<div class="muted">Full account number not stored — ask the vendor to re-save payout details.</div>`}
-          <div class="muted">${group.orders.length} pending order${group.orders.length === 1 ? "" : "s"} · commission ₦${group.commission.toLocaleString()}</div>
-        </div>
-        <div style="text-align:right;">
-          <div style="font-size:1.15rem;font-weight:800;">₦${group.total.toLocaleString()}</div>
-          <button type="button" class="small" data-action="pay-vendor" data-vendor-id="${escapeHtml(group.vendorId)}">
-            Mark ₦${group.total.toLocaleString()} as Paid
-          </button>
-        </div>
-      </div>
-    `;
-  }).join("");
+  vendorPayoutsList.innerHTML = `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Vendor Name</th>
+            <th>Bank / Acct Name</th>
+            <th>Account Number</th>
+            <th class="num">Pending Balance</th>
+            <th class="actions">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${groups.map(group => {
+            const store = allStores.find(s => String(s.id) === String(group.vendorId)) || {};
+            const bank = store.payout_bank || "Bank not set";
+            const acctName = store.payout_acct_name || "Account name missing";
+            const last4 = store.payout_acct_last4 ? `****${store.payout_acct_last4}` : "****----";
+            const accountNumber = String(store.payout_acct_number || "").trim();
+            const accountDisplay = accountNumber || last4;
+            const copyBtn = accountNumber
+              ? `<button type="button" class="secondary small" data-action="copy-account" data-account="${escapeHtml(accountNumber)}">Copy</button>`
+              : `<button type="button" class="secondary small" disabled title="Vendor must re-save payout details to store the full account number">Copy</button>`;
+            return `
+              <tr>
+                <td>
+                  <strong>${escapeHtml(store.name || "Vendor")}</strong>
+                  <div class="muted">${group.orders.length} pending order${group.orders.length === 1 ? "" : "s"}</div>
+                </td>
+                <td>${escapeHtml(bank)}<div class="muted">${escapeHtml(acctName)}</div></td>
+                <td><code>${escapeHtml(accountDisplay)}</code> ${copyBtn}</td>
+                <td class="num">₦${group.total.toLocaleString()}</td>
+                <td class="actions">
+                  <button type="button" class="small" data-action="pay-vendor" data-vendor-id="${escapeHtml(group.vendorId)}">
+                    Mark as Paid
+                  </button>
+                </td>
+              </tr>
+            `;
+          }).join("")}
+        </tbody>
+      </table>
+    </div>
+  `;
 }
 
 function renderRiderPayouts() {
@@ -821,25 +844,40 @@ function renderRiderPayouts() {
 
   const groups = buildRiderPayoutGroups();
   if (!groups.length) {
-    riderPayoutsList.innerHTML = `<p class="muted">No pending rider settlements. Every delivered order is settled.</p>`;
+    riderPayoutsList.innerHTML = `<div class="table-empty">No pending rider settlements. Every delivered order is settled.</div>`;
     return;
   }
 
-  riderPayoutsList.innerHTML = groups.map(group => `
-    <div class="order-item" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;">
-      <div>
-        <strong>${escapeHtml(group.name)}</strong>
-        <div class="muted">${group.phone ? escapeHtml(group.phone) : "Phone not provided"}</div>
-        <div class="muted">${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}</div>
-      </div>
-      <div style="text-align:right;">
-        <div style="font-size:1.15rem;font-weight:800;">₦${group.total.toLocaleString()}</div>
-        <button type="button" class="small" data-action="pay-rider" data-rider-key="${escapeHtml(group.key)}">
-          Mark as Paid
-        </button>
-      </div>
+  riderPayoutsList.innerHTML = `
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Rider Name</th>
+            <th>Phone</th>
+            <th>Deliveries</th>
+            <th class="num">Pending Balance</th>
+            <th class="actions">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${groups.map(group => `
+            <tr>
+              <td><strong>${escapeHtml(group.name)}</strong></td>
+              <td>${group.phone ? escapeHtml(group.phone) : "Not provided"}</td>
+              <td>${group.orders.length}</td>
+              <td class="num">₦${group.total.toLocaleString()}</td>
+              <td class="actions">
+                <button type="button" class="small" data-action="pay-rider" data-rider-key="${escapeHtml(group.key)}">
+                  Mark as Paid
+                </button>
+              </td>
+            </tr>
+          `).join("")}
+        </tbody>
+      </table>
     </div>
-  `).join("");
+  `;
 }
 
 async function markVendorPaid(vendorId) {

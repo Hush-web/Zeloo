@@ -286,7 +286,10 @@ async function saveStore() {
   const bankSelect = document.getElementById("sBank");
   const bankCode = bankSelect.value;
   const bankLabel = bankSelect.options[bankSelect.selectedIndex]?.dataset.label || bankCode;
-  const acctNum = document.getElementById("sAcctNum").value.trim();
+  const acctNumRaw = document.getElementById("sAcctNum").value.trim();
+  const acctNum = acctNumRaw.replace(/\D/g, "");
+  const existingAcctNum = String(myVendor?.payout_acct_number || "").replace(/\D/g, "");
+  const effectiveAcctNum = acctNum || existingAcctNum;
   const acctName = document.getElementById("sAcctName").value.trim();
   const acceptingOrders = document.getElementById("sAccepting").value === "true";
   const openingTime = document.getElementById("sOpenTime").value || "08:00";
@@ -298,6 +301,9 @@ async function saveStore() {
   if (!name || !handle) return alert("Store Name and @Handle are required.");
   if (!myVendor && (acctNum.length !== 10 || !acctName)) {
     return alert("Enter a valid 10-digit bank account number and account name for payouts.");
+  }
+  if (myVendor && acctNum && acctNum.length !== 10) {
+    return alert("Enter a valid 10-digit bank account number for payouts.");
   }
   if (workingDays.length === 0) {
     return alert("Select at least one working day. Use the availability switch to close the store temporarily.");
@@ -359,8 +365,8 @@ async function saveStore() {
     delivery_fee: fee,
     banner_url: bannerUrl,
     payout_bank: bankLabel,
-    payout_acct_number: acctNum || (myVendor?.payout_acct_number || ""),
-    payout_acct_last4: acctNum ? acctNum.slice(-4) : (myVendor?.payout_acct_last4 || ""),
+    payout_acct_number: effectiveAcctNum,
+    payout_acct_last4: effectiveAcctNum ? effectiveAcctNum.slice(-4) : (myVendor?.payout_acct_last4 || ""),
     payout_acct_name: acctName || (myVendor?.payout_acct_name || ""),
     paystack_subaccount_code: subaccountCode,
     is_accepting_orders: acceptingOrders,
@@ -375,15 +381,31 @@ async function saveStore() {
 
   let { error } = await saveStoreRow(payload);
   let availabilitySkipped = false;
+  let payoutNumberSkipped = false;
+  let saveRow = { ...payload };
 
-  if (error && /is_accepting_orders|opening_time|closing_time|working_days/i.test(error.message || "")) {
-    const legacyPayload = { ...payload };
-    delete legacyPayload.is_accepting_orders;
-    delete legacyPayload.opening_time;
-    delete legacyPayload.closing_time;
-    delete legacyPayload.working_days;
-    ({ error } = await saveStoreRow(legacyPayload));
-    availabilitySkipped = !error;
+  while (error) {
+    const message = error.message || "";
+    const retry = { ...saveRow };
+    let changed = false;
+
+    if (/payout_acct_number/i.test(message) && "payout_acct_number" in retry) {
+      delete retry.payout_acct_number;
+      payoutNumberSkipped = true;
+      changed = true;
+    }
+    if (/is_accepting_orders|opening_time|closing_time|working_days/i.test(message)) {
+      delete retry.is_accepting_orders;
+      delete retry.opening_time;
+      delete retry.closing_time;
+      delete retry.working_days;
+      availabilitySkipped = true;
+      changed = true;
+    }
+
+    if (!changed) break;
+    saveRow = retry;
+    ({ error } = await saveStoreRow(saveRow));
   }
 
   btn.disabled = false;
@@ -391,8 +413,17 @@ async function saveStore() {
 
   if (error) return alert(error.message);
   document.getElementById("sAcctNum").value = "";
+
+  const saveWarnings = [];
+  if (payoutNumberSkipped) {
+    saveWarnings.push("the full payout account number was not stored — run supabase/migrations/20261205_payout_tabs_vendor_accounts.sql, then save again");
+  }
   if (availabilitySkipped) {
-    alert("Storefront saved, but availability was not saved. Run supabase/migrations/20261206_vendor_availability.sql, then save again.");
+    saveWarnings.push("availability was not saved — run supabase/migrations/20261206_vendor_availability.sql, then save again");
+  }
+
+  if (saveWarnings.length) {
+    alert("Storefront saved, but " + saveWarnings.join("; ") + ".");
   } else if (!myVendor) {
     alert("Storefront submitted for Zelo review. It will appear to buyers after an admin approves it and your payout account is confirmed.");
   } else {
