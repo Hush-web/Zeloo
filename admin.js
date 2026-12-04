@@ -607,7 +607,7 @@ async function markVendorPaid(vendorId) {
   const store = allStores.find(s => String(s.id) === String(group.vendorId)) || {};
   const amount = group.total;
   const vendorLabel = store.name || "this vendor";
-  if (!confirm(`Mark ?${amount.toLocaleString()} as paid to ${vendorLabel}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
+  if (!confirm(`Mark ₦${amount.toLocaleString()} as paid to ${vendorLabel}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
     return;
   }
 
@@ -634,7 +634,7 @@ async function markVendorPaid(vendorId) {
     alert(`Note: ${group.orders.length - count} order(s) were already marked paid in another session and were skipped.\n\nBatch: ${batchId.slice(0, 8)}`);
   }
 
-  const text = `Zelo Payout Receipt (${batchId.slice(0, 8)}): Hi ${vendorLabel}, we have just sent ?${amount.toLocaleString()} to your ${store.payout_bank || "bank"} account. This covers ${group.orders.length} orders after Zelo commission. Thank you!`;
+  const text = `Zelo Payout Receipt (${batchId.slice(0, 8)}): Hi ${vendorLabel}, we have just sent ₦${amount.toLocaleString()} to your ${store.payout_bank || "bank"} account. This covers ${group.orders.length} orders after Zelo commission. Thank you!`;
   await loadAll();
   showReceipt({
     boxId: "vendorReceiptBox",
@@ -650,7 +650,7 @@ async function markRiderPaid(riderKey) {
   if (!group) return;
 
   const amount = group.total;
-  if (!confirm(`Mark ?${amount.toLocaleString()} as paid to ${group.name}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
+  if (!confirm(`Mark ₦${amount.toLocaleString()} as paid to ${group.name}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
     return;
   }
 
@@ -677,7 +677,7 @@ async function markRiderPaid(riderKey) {
     alert(`Note: ${group.orders.length - count} order(s) were already marked paid in another session and were skipped.\n\nBatch: ${batchId.slice(0, 8)}`);
   }
 
-  const text = `Zelo Dispatch Receipt (${batchId.slice(0, 8)}): Hi ${group.name}, we have transferred ?${amount.toLocaleString()} to you for recent deliveries. Thank you!`;
+  const text = `Zelo Dispatch Receipt (${batchId.slice(0, 8)}): Hi ${group.name}, we have transferred ₦${amount.toLocaleString()} to you for recent deliveries. Thank you!`;
   await loadAll();
   showReceipt({
     boxId: "riderReceiptBox",
