@@ -10,6 +10,10 @@ const ordersList = document.getElementById("ordersList");
 const storesList = document.getElementById("storesList");
 const vendorPayoutsList = document.getElementById("vendorPayoutsList");
 const riderPayoutsList = document.getElementById("riderPayoutsList");
+const tabLive = document.getElementById("tabLive");
+const tabPayouts = document.getElementById("tabPayouts");
+const paneLive = document.getElementById("paneLive");
+const panePayouts = document.getElementById("panePayouts");
 function escapeHtml(v) {
   return String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -19,6 +23,16 @@ function escapeHtml(v) {
     .replaceAll("'", "&#39;");
 }
 const statusFilter = document.getElementById("statusFilter");
+
+function showAdminTab(tab) {
+  const showPayouts = tab === "payouts";
+  tabLive.classList.toggle("active", !showPayouts);
+  tabPayouts.classList.toggle("active", showPayouts);
+  tabLive.setAttribute("aria-selected", String(!showPayouts));
+  tabPayouts.setAttribute("aria-selected", String(showPayouts));
+  paneLive.classList.toggle("hidden", showPayouts);
+  panePayouts.classList.toggle("hidden", !showPayouts);
+}
 
 let allOrders = [];
 let allStores = [];
@@ -138,17 +152,28 @@ function showReceipt({ boxId, textId, linkId, text, phone }) {
   box.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
+async function copyTextToClipboard(text, message) {
+  try {
+    await navigator.clipboard.writeText(text);
+    alert(message);
+  } catch {
+    // Fallback for browsers without the async clipboard API.
+    const helper = document.createElement("textarea");
+    helper.value = text;
+    helper.style.position = "fixed";
+    helper.style.opacity = "0";
+    document.body.appendChild(helper);
+    helper.focus();
+    helper.select();
+    document.execCommand("copy");
+    helper.remove();
+    alert(message);
+  }
+}
+
 async function copyReceipt(textId) {
   const textarea = document.getElementById(textId);
-  try {
-    await navigator.clipboard.writeText(textarea.value);
-    alert("Receipt copied. Paste it into WhatsApp.");
-  } catch {
-    textarea.focus();
-    textarea.select();
-    document.execCommand("copy");
-    alert("Receipt copied. Paste it into WhatsApp.");
-  }
+  await copyTextToClipboard(textarea.value, "Receipt copied. Paste it into WhatsApp.");
 }
 
 async function getFreshAccessToken(forceRefresh = false) {
@@ -403,7 +428,7 @@ function renderOrders() {
   }).join("");
 }
 
-async function saveAdminRider(orderId) {
+async function saveRider(orderId) {
   const name = document.getElementById("admin_rider_name_" + orderId).value.trim();
   const phone = document.getElementById("admin_rider_phone_" + orderId).value.trim();
   const cleanPhone = phone.replace(/[\s-]/g, "");
@@ -518,17 +543,27 @@ function renderVendorPayouts() {
     const bank = store.payout_bank || "Bank not set";
     const acctName = store.payout_acct_name || "Account name missing";
     const last4 = store.payout_acct_last4 ? `****${store.payout_acct_last4}` : "****----";
+    const accountNumber = String(store.payout_acct_number || "").trim();
+    const accountDisplay = accountNumber || last4;
+    const copyBtn = accountNumber
+      ? `<button type="button" class="secondary small" data-action="copy-account" data-account="${escapeHtml(accountNumber)}">Copy</button>`
+      : `<button type="button" class="secondary small" disabled title="Vendor must re-save payout details to store the full account number">Copy</button>`;
     return `
       <div class="order-item" style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;align-items:center;">
         <div>
           <strong>${escapeHtml(store.name || "Vendor")}</strong>
           <div class="muted">${escapeHtml(bank)} · ${escapeHtml(acctName)} · ${escapeHtml(last4)}</div>
-          <div class="muted">${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"} · commission ₦${group.commission.toLocaleString()}</div>
+          <div class="account-row muted">
+            <span>Account: <code>${escapeHtml(accountDisplay)}</code></span>
+            ${copyBtn}
+          </div>
+          ${accountNumber ? "" : `<div class="muted">Full account number not stored — ask the vendor to re-save payout details.</div>`}
+          <div class="muted">${group.orders.length} pending order${group.orders.length === 1 ? "" : "s"} · commission ₦${group.commission.toLocaleString()}</div>
         </div>
         <div style="text-align:right;">
           <div style="font-size:1.15rem;font-weight:800;">₦${group.total.toLocaleString()}</div>
           <button type="button" class="small" data-action="pay-vendor" data-vendor-id="${escapeHtml(group.vendorId)}">
-            Mark as Paid
+            Mark ₦${group.total.toLocaleString()} as Paid
           </button>
         </div>
       </div>
@@ -572,7 +607,7 @@ async function markVendorPaid(vendorId) {
   const store = allStores.find(s => String(s.id) === String(group.vendorId)) || {};
   const amount = group.total;
   const vendorLabel = store.name || "this vendor";
-  if (!confirm(`Mark ₦${amount.toLocaleString()} as paid to ${vendorLabel}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
+  if (!confirm(`Mark ?${amount.toLocaleString()} as paid to ${vendorLabel}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
     return;
   }
 
@@ -582,17 +617,24 @@ async function markVendorPaid(vendorId) {
     return;
   }
 
-  const { error } = await sb
+  const batchId = crypto.randomUUID();
+  const { error, count } = await sb
     .from("orders")
-    .update({ payout_status: "paid", payout_date: new Date().toISOString() })
-    .in("id", group.orders.map(o => o.id));
+    .update({ payout_status: "paid", payout_batch_id: batchId })
+    .in("id", group.orders.map(o => o.id))
+    .eq("payout_status", "pending")
+    .select("id", { count: "exact" });
 
   if (error) {
     alert("Could not mark vendor payout as paid: " + error.message);
     return;
   }
 
-  const text = `Zelo Payout Receipt: Hi ${vendorLabel}, we have just sent ₦${amount.toLocaleString()} to your ${store.payout_bank || "bank"} account. This covers ${group.orders.length} orders after Zelo commission. Thank you!`;
+  if (typeof count === "number" && count < group.orders.length) {
+    alert(`Note: ${group.orders.length - count} order(s) were already marked paid in another session and were skipped.\n\nBatch: ${batchId.slice(0, 8)}`);
+  }
+
+  const text = `Zelo Payout Receipt (${batchId.slice(0, 8)}): Hi ${vendorLabel}, we have just sent ?${amount.toLocaleString()} to your ${store.payout_bank || "bank"} account. This covers ${group.orders.length} orders after Zelo commission. Thank you!`;
   await loadAll();
   showReceipt({
     boxId: "vendorReceiptBox",
@@ -608,7 +650,7 @@ async function markRiderPaid(riderKey) {
   if (!group) return;
 
   const amount = group.total;
-  if (!confirm(`Mark ₦${amount.toLocaleString()} as paid to ${group.name}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
+  if (!confirm(`Mark ?${amount.toLocaleString()} as paid to ${group.name}?\n\nThis covers ${group.orders.length} delivered order${group.orders.length === 1 ? "" : "s"}.`)) {
     return;
   }
 
@@ -618,17 +660,24 @@ async function markRiderPaid(riderKey) {
     return;
   }
 
-  const { error } = await sb
+  const batchId = crypto.randomUUID();
+  const { error, count } = await sb
     .from("orders")
-    .update({ rider_payout_status: "paid", rider_payout_date: new Date().toISOString() })
-    .in("id", group.orders.map(o => o.id));
+    .update({ rider_payout_status: "paid", payout_batch_id: batchId })
+    .in("id", group.orders.map(o => o.id))
+    .eq("rider_payout_status", "pending")
+    .select("id", { count: "exact" });
 
   if (error) {
     alert("Could not mark rider settlement as paid: " + error.message);
     return;
   }
 
-  const text = `Zelo Dispatch Receipt: Hi ${group.name}, we have transferred ₦${amount.toLocaleString()} to you for recent deliveries. Thank you!`;
+  if (typeof count === "number" && count < group.orders.length) {
+    alert(`Note: ${group.orders.length - count} order(s) were already marked paid in another session and were skipped.\n\nBatch: ${batchId.slice(0, 8)}`);
+  }
+
+  const text = `Zelo Dispatch Receipt (${batchId.slice(0, 8)}): Hi ${group.name}, we have transferred ?${amount.toLocaleString()} to you for recent deliveries. Thank you!`;
   await loadAll();
   showReceipt({
     boxId: "riderReceiptBox",
@@ -638,7 +687,6 @@ async function markRiderPaid(riderKey) {
     phone: group.phone
   });
 }
-
 window.toggleStore = async function(storeId, nextActive) {
   const store = allStores.find(s => String(s.id) === String(storeId));
   if (nextActive && store && !store.paystack_subaccount_code) {
@@ -674,6 +722,12 @@ document.getElementById("logoutBtn").addEventListener("click", async () => {
 document.getElementById("refreshBtn").addEventListener("click", loadAll);
 statusFilter.addEventListener("change", renderOrders);
 
+tabLive.addEventListener("click", () => showAdminTab("live"));
+tabPayouts.addEventListener("click", () => {
+  showAdminTab("payouts");
+  renderPayouts();
+});
+
 ordersList.addEventListener("click", (event) => {
   const verifyBtn = event.target.closest('[data-action="verify-deliver"]');
   if (verifyBtn) {
@@ -683,7 +737,7 @@ ordersList.addEventListener("click", (event) => {
 
   const riderBtn = event.target.closest('[data-action="save-rider"]');
   if (riderBtn) {
-    saveAdminRider(riderBtn.getAttribute("data-order-id"));
+    saveRider(riderBtn.getAttribute("data-order-id"));
   }
 });
 
@@ -693,8 +747,14 @@ storesList.addEventListener("click", (event) => {
 });
 
 vendorPayoutsList.addEventListener("click", (event) => {
-  const btn = event.target.closest('[data-action="pay-vendor"]');
-  if (btn) markVendorPaid(btn.getAttribute("data-vendor-id"));
+  const copyBtn = event.target.closest('[data-action="copy-account"]');
+  if (copyBtn) {
+    copyTextToClipboard(copyBtn.getAttribute("data-account"), "Vendor account number copied.");
+    return;
+  }
+
+  const payBtn = event.target.closest('[data-action="pay-vendor"]');
+  if (payBtn) markVendorPaid(payBtn.getAttribute("data-vendor-id"));
 });
 
 riderPayoutsList.addEventListener("click", (event) => {

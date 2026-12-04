@@ -145,6 +145,7 @@ async function checkSession() {
   document.getElementById("sZone").value = myVendor.zone;
   document.getElementById("sTime").value = myVendor.prep_time;
   document.getElementById("sBio").value = myVendor.bio;
+  document.getElementById("sAcctNum").value = myVendor.payout_acct_number || "";
   document.getElementById("sAcctName").value = myVendor.payout_acct_name || "";
 
   await Promise.all([loadMyProducts(), loadMyOrders()]);
@@ -266,6 +267,7 @@ async function saveStore() {
     delivery_fee: fee,
     banner_url: bannerUrl,
     payout_bank: bankLabel,
+    payout_acct_number: acctNum || (myVendor?.payout_acct_number || ""),
     payout_acct_last4: acctNum ? acctNum.slice(-4) : (myVendor?.payout_acct_last4 || ""),
     payout_acct_name: acctName || (myVendor?.payout_acct_name || ""),
     paystack_subaccount_code: subaccountCode

@@ -103,6 +103,40 @@
     .hidden { display: none; }
     .auth-box { max-width: 400px; margin: 40px auto; }
     .stack { display: flex; flex-direction: column; gap: 10px; }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      border-bottom: none;
+      border-radius: 8px 8px 0 0;
+      padding: 10px 16px;
+      margin-bottom: -1px;
+    }
+    .tab-btn.active {
+      background: var(--panel);
+      color: var(--text);
+      border-color: var(--border);
+      border-bottom-color: var(--panel);
+    }
+    .account-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .account-row code {
+      background: var(--bg);
+      padding: 3px 7px;
+      border-radius: 6px;
+      letter-spacing: 0.5px;
+    }
   </style>
 </head>
 <body>
@@ -144,67 +178,82 @@
         </div>
       </div>
 
-      <div class="card">
-        <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center; margin-bottom:12px;">
-          <h3 style="margin:0;">Orders & Dispatch</h3>
-          <div style="display:flex; gap:8px; flex-wrap:wrap;">
-            <select id="statusFilter" style="width:auto;">
-              <option value="all">All statuses</option>
-              <option value="paid">Paid / New</option>
-              <option value="preparing">Preparing</option>
-              <option value="ready_for_rider">Ready for rider</option>
-              <option value="in_transit">In transit</option>
-              <option value="delivered">Delivered</option>
-            </select>
-            <button id="refreshBtn" class="secondary small">Refresh</button>
-          </div>
-        </div>
-        <div id="ordersList" class="muted">Loading orders...</div>
+      <div class="tabs" role="tablist" aria-label="Admin dashboard sections">
+        <button type="button" id="tabLive" class="tab-btn active" role="tab" aria-selected="true">
+          Live Orders &amp; Dispatch
+        </button>
+        <button type="button" id="tabPayouts" class="tab-btn" role="tab" aria-selected="false">
+          Payouts &amp; Ledger
+        </button>
       </div>
 
-      <div class="card">
-        <h3 style="margin-top:0;">Vendor Balances &amp; Payouts</h3>
-        <p class="muted" style="margin-top:0;">
-          Delivered orders whose vendor payout is still pending. Zelo holds the funds,
-          so pay the vendor manually and mark the batch as paid.
-        </p>
-        <div id="vendorPayoutsList" class="muted">Loading vendor balances...</div>
-
-        <div id="vendorReceiptBox" class="hidden" style="margin-top:12px;padding:12px;border:1px dashed var(--accent);border-radius:10px;background:var(--panel-2);">
-          <label class="muted" style="display:block;margin-bottom:6px;">Vendor payout receipt</label>
-          <textarea id="vendorReceiptText" readonly></textarea>
-          <div class="row-actions">
-            <button type="button" class="secondary small" id="copyVendorReceipt">Copy receipt</button>
-            <a id="vendorReceiptWa" target="_blank" rel="noopener">
-              <button type="button" class="small">Open WhatsApp</button>
-            </a>
+      <!-- TAB 1: LIVE ORDERS & DISPATCH -->
+      <div id="paneLive">
+        <div class="card">
+          <div style="display:flex; flex-wrap:wrap; gap:10px; justify-content:space-between; align-items:center; margin-bottom:12px;">
+            <h3 style="margin:0;">Orders &amp; Dispatch</h3>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <select id="statusFilter" style="width:auto;">
+                <option value="all">All statuses</option>
+                <option value="paid">Paid / New</option>
+                <option value="preparing">Preparing</option>
+                <option value="ready_for_rider">Ready for rider</option>
+                <option value="in_transit">In transit</option>
+                <option value="delivered">Delivered</option>
+              </select>
+              <button id="refreshBtn" class="secondary small">Refresh</button>
+            </div>
           </div>
+          <div id="ordersList" class="muted">Loading orders...</div>
+        </div>
+
+        <div class="card">
+          <h3 style="margin-top:0;">Storefronts</h3>
+          <div id="storesList" class="muted">Loading stores...</div>
         </div>
       </div>
 
-      <div class="card">
-        <h3 style="margin-top:0;">Rider Settlements</h3>
-        <p class="muted" style="margin-top:0;">
-          Delivered orders whose rider fee has not been remitted. Zelo collected the
-          delivery fee upfront, so pay the rider manually and mark the batch as paid.
-        </p>
-        <div id="riderPayoutsList" class="muted">Loading rider balances...</div>
+      <!-- TAB 2: PAYOUTS & LEDGER -->
+      <div id="panePayouts" class="hidden">
+        <div class="card">
+          <h3 style="margin-top:0;">Vendor Directory — Pending Payouts</h3>
+          <p class="muted" style="margin-top:0;">
+            Delivered orders whose vendor payout is still pending. Zelo holds the funds,
+            so pay each vendor's full pending balance manually, then mark the batch as paid.
+          </p>
+          <div id="vendorPayoutsList" class="muted">Loading vendor balances...</div>
 
-        <div id="riderReceiptBox" class="hidden" style="margin-top:12px;padding:12px;border:1px dashed var(--accent);border-radius:10px;background:var(--panel-2);">
-          <label class="muted" style="display:block;margin-bottom:6px;">Rider dispatch receipt</label>
-          <textarea id="riderReceiptText" readonly></textarea>
-          <div class="row-actions">
-            <button type="button" class="secondary small" id="copyRiderReceipt">Copy receipt</button>
-            <a id="riderReceiptWa" target="_blank" rel="noopener">
-              <button type="button" class="small">Open WhatsApp</button>
-            </a>
+          <div id="vendorReceiptBox" class="hidden" style="margin-top:12px;padding:12px;border:1px dashed var(--accent);border-radius:10px;background:var(--panel-2);">
+            <label class="muted" style="display:block;margin-bottom:6px;">Vendor payout receipt</label>
+            <textarea id="vendorReceiptText" readonly></textarea>
+            <div class="row-actions">
+              <button type="button" class="secondary small" id="copyVendorReceipt">Copy receipt</button>
+              <a id="vendorReceiptWa" target="_blank" rel="noopener">
+                <button type="button" class="small">Open WhatsApp</button>
+              </a>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="card">
-        <h3 style="margin-top:0;">Storefronts</h3>
-        <div id="storesList" class="muted">Loading stores...</div>
+        <div class="card">
+          <h3 style="margin-top:0;">Rider Settlements — Pending Payouts</h3>
+          <p class="muted" style="margin-top:0;">
+            Delivered orders whose rider fee has not been remitted. Zelo collected the
+            delivery fee upfront, so pay each rider's full pending balance manually.
+          </p>
+          <div id="riderPayoutsList" class="muted">Loading rider balances...</div>
+
+          <div id="riderReceiptBox" class="hidden" style="margin-top:12px;padding:12px;border:1px dashed var(--accent);border-radius:10px;background:var(--panel-2);">
+            <label class="muted" style="display:block;margin-bottom:6px;">Rider dispatch receipt</label>
+            <textarea id="riderReceiptText" readonly></textarea>
+            <div class="row-actions">
+              <button type="button" class="secondary small" id="copyRiderReceipt">Copy receipt</button>
+              <a id="riderReceiptWa" target="_blank" rel="noopener">
+                <button type="button" class="small">Open WhatsApp</button>
+              </a>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </div>
