@@ -36,6 +36,7 @@ function showAdminTab(tab) {
 
 let allOrders = [];
 let allStores = [];
+let allProducts = [];
 let pendingVerify = null;
 let settlementSchemaReady = true;
 
@@ -59,6 +60,65 @@ function toNaira(value) {
   return Number.isFinite(n) ? n : 0;
 }
 
+function parseClockMinutes(value) {
+  const match = String(value ?? "").match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+function lagosClock(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Lagos",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const dayIndex = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const day = dayIndex[values.weekday];
+  return {
+    day: Number.isInteger(day) ? day : 0,
+    minutes: Number(values.hour) * 60 + Number(values.minute)
+  };
+}
+
+function isStoreOpenNow(vendor, date = new Date()) {
+  if (!vendor || vendor.is_active === false) return false;
+  if (vendor.is_accepting_orders === false) return false;
+
+  const opening = parseClockMinutes(vendor.opening_time);
+  const closing = parseClockMinutes(vendor.closing_time);
+  const hasWorkingDays = Array.isArray(vendor.working_days);
+  const workingDays = hasWorkingDays
+    ? vendor.working_days.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6)
+    : [0, 1, 2, 3, 4, 5, 6];
+
+  if (opening === null && closing === null && !hasWorkingDays) return true;
+  if (opening === null || closing === null) return workingDays.includes(lagosClock(date).day);
+
+  const { day, minutes } = lagosClock(date);
+  if (opening === closing) return workingDays.includes(day);
+  if (opening < closing) {
+    return workingDays.includes(day) && minutes >= opening && minutes < closing;
+  }
+  if (minutes >= opening) return workingDays.includes(day);
+  if (minutes < closing) return workingDays.includes((day + 6) % 7);
+  return false;
+}
+
+function workingDaysLabel(vendor) {
+  const days = Array.isArray(vendor?.working_days) ? vendor.working_days.map(Number) : null;
+  if (!days) return "All days";
+  if (days.length === 0) return "No days";
+  if (days.length === 7) return "All days";
+  const labels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return days.sort((a, b) => a - b).map(day => labels[day]).join(", ");
+}
+
 function deriveVendorCommission(order) {
   const items = Array.isArray(order?.items) ? order.items : [];
   return items.reduce((sum, item) => {
@@ -79,6 +139,24 @@ function orderVendorPayable(order) {
     return stored;
   }
   return Math.max(0, toNaira(order?.subtotal) - deriveVendorCommission(order));
+}
+
+function vendorSummary(vendorId) {
+  const orders = allOrders.filter(order => String(order.vendor_id) === String(vendorId));
+  const delivered = orders.filter(order => (order.dispatch_status || "") === "delivered");
+  const totalEarnings = delivered.reduce((sum, order) => sum + orderVendorPayable(order), 0);
+  const pendingPayout = delivered
+    .filter(order => (order.payout_status || "pending") !== "paid")
+    .reduce((sum, order) => sum + orderVendorPayable(order), 0);
+  const listings = allProducts.filter(product => String(product.vendor_id) === String(vendorId)).length;
+  return {
+    orders: orders.length,
+    delivered: delivered.length,
+    totalEarnings,
+    pendingPayout,
+    paidOut: Math.max(0, totalEarnings - pendingPayout),
+    listings
+  };
 }
 
 function riderNameFor(order) {
@@ -311,9 +389,10 @@ async function loadAll() {
   // for orders.status / items_summary / delivery_area / items_total, which do
   // not exist, so PostgREST rejected the whole request and the dashboard
   // silently showed 0 orders.
-  const [ordersRes, storesRes] = await Promise.all([
+  const [ordersRes, storesRes, productsRes] = await Promise.all([
     fetchAdminOrders(),
-    sb.from("vendors").select("*")
+    sb.from("vendors").select("*"),
+    sb.from("products").select("id,vendor_id,name,in_stock,created_at")
   ]);
 
   if (ordersRes.error) {
@@ -322,15 +401,31 @@ async function loadAll() {
   if (storesRes.error) {
     console.error("Admin store load failed:", storesRes.error);
   }
+  if (productsRes.error) {
+    console.error("Admin product load failed:", productsRes.error);
+  }
 
   allOrders = ordersRes.error ? [] : (ordersRes.data || []);
   allStores = storesRes.error ? [] : (storesRes.data || []);
+  allProducts = productsRes.error ? [] : (productsRes.data || []);
+
+  const vendorEarnings = allOrders
+    .filter(order => (order.dispatch_status || "") === "delivered")
+    .reduce((sum, order) => sum + orderVendorPayable(order), 0);
+  const pendingPayouts = allOrders
+    .filter(order => (order.dispatch_status || "") === "delivered" && (order.payout_status || "pending") !== "paid")
+    .reduce((sum, order) => sum + orderVendorPayable(order), 0);
+  const activeStores = allStores.filter(store => store.is_active === true);
 
   document.getElementById("statOrders").textContent = allOrders.length;
   document.getElementById("statPendingCode").textContent = allOrders.filter(
     o => o.dispatch_status !== "delivered" && !o.delivery_code_verified
   ).length;
-  document.getElementById("statStores").textContent = allStores.filter(s => s.is_active === true).length;
+  document.getElementById("statStores").textContent = activeStores.length;
+  document.getElementById("statVendorEarnings").textContent = `₦${vendorEarnings.toLocaleString()}`;
+  document.getElementById("statPendingPayouts").textContent = `₦${pendingPayouts.toLocaleString()}`;
+  document.getElementById("statListings").textContent = allProducts.length;
+  document.getElementById("statClosedStores").textContent = activeStores.filter(store => !isStoreOpenNow(store)).length;
 
   if (ordersRes.error) {
     ordersList.innerHTML = `<p class="muted">Could not load orders: ${escapeHtml(ordersRes.error.message || "database error")}</p>`;
@@ -503,19 +598,39 @@ function renderStores() {
   }
   storesList.innerHTML = allStores.map(s => {
     const active = s.is_active === true;
+    const openNow = isStoreOpenNow(s);
     const payoutReady = Boolean(s.paystack_subaccount_code);
-    const status = active ? "Active" : "Pending review / paused";
+    const summary = vendorSummary(s.id);
+    const stateLabel = !active
+      ? (payoutReady ? "Paused" : "Pending review")
+      : (openNow ? "Open now" : "Closed now");
+    const stateClass = active ? (openNow ? "ok" : "warn") : "";
     const payout = payoutReady ? "Payouts ready" : "Payout setup incomplete";
     const blocked = !active && !payoutReady;
+    const opening = String(s.opening_time || "").slice(0, 5);
+    const closing = String(s.closing_time || "").slice(0, 5);
+    const hours = opening && closing
+      ? `${opening}–${closing} · ${workingDaysLabel(s)}`
+      : "Hours not set";
     return `
-    <div class="order-item" style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-      <div>
-        <strong>${escapeHtml(s.name)}</strong>
-        <div class="muted">${escapeHtml(s.address || "Ado-Ekiti")} · ${status} · ${payout}</div>
+    <div class="order-item">
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:flex-start;">
+        <div>
+          <strong>${escapeHtml(s.name)}</strong>
+          <span class="badge ${stateClass}" style="margin-left:6px;">${escapeHtml(stateLabel)}</span>
+          <div class="muted">${escapeHtml(s.address || "Ado-Ekiti")} · ${payout}</div>
+          <div class="muted">Hours: ${escapeHtml(hours)}</div>
+          <div class="muted">${summary.orders} order${summary.orders === 1 ? "" : "s"} · ${summary.delivered} delivered · ${summary.listings} listing${summary.listings === 1 ? "" : "s"}</div>
+        </div>
+        <div style="text-align:right;min-width:190px;">
+          <div style="font-size:1.15rem;font-weight:800;">₦${summary.totalEarnings.toLocaleString()}</div>
+          <div class="muted">total earned</div>
+          <div class="muted">₦${summary.pendingPayout.toLocaleString()} pending · ₦${summary.paidOut.toLocaleString()} paid</div>
+          <button type="button" class="secondary small" style="margin-top:8px;" data-action="toggle-store" data-store-id="${escapeHtml(s.id)}" data-next="${active ? "false" : "true"}" ${blocked ? "disabled" : ""}>
+            ${active ? "Pause Store" : (payoutReady ? "Approve & Activate" : "Payout setup pending")}
+          </button>
+        </div>
       </div>
-      <button type="button" class="secondary small" data-action="toggle-store" data-store-id="${escapeHtml(s.id)}" data-next="${active ? "false" : "true"}" ${blocked ? "disabled" : ""}>
-        ${active ? "Pause" : (payoutReady ? "Approve & Activate" : "Payout setup pending")}
-      </button>
     </div>
   `;
   }).join("");

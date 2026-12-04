@@ -7,6 +7,77 @@ function escapeHtml(v) {
     .replaceAll("'", "&#39;");
 }
 
+function parseClockMinutes(value) {
+  const match = String(value ?? "").match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+function lagosClock(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Lagos",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const dayIndex = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const day = dayIndex[values.weekday];
+  return {
+    day: Number.isInteger(day) ? day : 0,
+    minutes: Number(values.hour) * 60 + Number(values.minute)
+  };
+}
+
+function isVendorOpenNow(vendor, date = new Date()) {
+  if (!vendor || vendor.is_active === false) return false;
+  if (vendor.is_accepting_orders === false) return false;
+
+  const opening = parseClockMinutes(vendor.opening_time);
+  const closing = parseClockMinutes(vendor.closing_time);
+  const hasWorkingDays = Array.isArray(vendor.working_days);
+  const workingDays = hasWorkingDays
+    ? vendor.working_days.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6)
+    : [0, 1, 2, 3, 4, 5, 6];
+
+  if (opening === null && closing === null && !hasWorkingDays) return true;
+  if (opening === null || closing === null) {
+    return workingDays.includes(lagosClock(date).day);
+  }
+
+  const { day, minutes } = lagosClock(date);
+  if (opening === closing) return workingDays.includes(day);
+  if (opening < closing) {
+    return workingDays.includes(day) && minutes >= opening && minutes < closing;
+  }
+  if (minutes >= opening) return workingDays.includes(day);
+  if (minutes < closing) return workingDays.includes((day + 6) % 7);
+  return false;
+}
+
+function orderVendorPayable(order) {
+  const stored = Number(order?.vendor_payable);
+  if (order?.vendor_payable !== null && order?.vendor_payable !== undefined && stored > 0) {
+    return stored;
+  }
+  const items = Array.isArray(order?.items) ? order.items : [];
+  const commission = items.reduce((sum, item) => {
+    if (item?.vendorCommissionNaira !== null && item?.vendorCommissionNaira !== undefined) {
+      return sum + Number(item.vendorCommissionNaira || 0);
+    }
+    const lineTotal = Number(item?.price || 0) * (Number(item?.qty) || 1);
+    const rate = /food|meal|restaurant|kitchen|shawarma|snack|bakery/i.test(String(item?.category || ""))
+      ? 0.15
+      : 0.10;
+    return sum + Math.round(lineTotal * rate);
+  }, 0);
+  return Math.max(0, Number(order?.subtotal || 0) - commission);
+}
+
 const cfg = window.ZELO_CONFIG || {};
 const db = (cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID"))
   ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY)
@@ -18,6 +89,7 @@ let myVendor = null;
 let myProducts = [];
 let myOrders = [];
 let pendingDelivery = null;
+let vendorSettlementReady = true;
 
 async function getFreshAccessToken(forceRefresh = false) {
   try {
@@ -132,8 +204,11 @@ async function checkSession() {
   }
 
   const subInfo = myVendor.paystack_subaccount_code ? ` • ${myVendor.paystack_subaccount_code}` : "";
-  const reviewLabel = myVendor.is_active === false ? " — Pending Zelo review" : "";
-  document.getElementById("studioStoreTitle").textContent = `${myVendor.name}${reviewLabel}`;
+  const openNow = isVendorOpenNow(myVendor);
+  const statusLabel = myVendor.is_active === false
+    ? " — Pending Zelo review"
+    : (openNow ? " — Open now" : " — Closed now");
+  document.getElementById("studioStoreTitle").textContent = `${myVendor.name}${statusLabel}`;
   document.getElementById("studioStoreLink").textContent = `${myVendor.handle} • ${myVendor.payout_bank} (****${myVendor.payout_acct_last4})${subInfo}`;
   const prev = document.getElementById("previewLink");
   prev.href = `index.html?vendor=${myVendor.slug}`;
@@ -147,6 +222,15 @@ async function checkSession() {
   document.getElementById("sBio").value = myVendor.bio;
   document.getElementById("sAcctNum").value = myVendor.payout_acct_number || "";
   document.getElementById("sAcctName").value = myVendor.payout_acct_name || "";
+  document.getElementById("sAccepting").value = myVendor.is_accepting_orders === false ? "false" : "true";
+  document.getElementById("sOpenTime").value = String(myVendor.opening_time || "08:00").slice(0, 5);
+  document.getElementById("sCloseTime").value = String(myVendor.closing_time || "22:00").slice(0, 5);
+  const workingDays = Array.isArray(myVendor.working_days)
+    ? myVendor.working_days.map(Number)
+    : [0, 1, 2, 3, 4, 5, 6];
+  document.querySelectorAll("#sWorkingDays input[data-day]").forEach(input => {
+    input.checked = workingDays.includes(Number(input.getAttribute("data-day")));
+  });
 
   await Promise.all([loadMyProducts(), loadMyOrders()]);
 
@@ -204,11 +288,19 @@ async function saveStore() {
   const bankLabel = bankSelect.options[bankSelect.selectedIndex]?.dataset.label || bankCode;
   const acctNum = document.getElementById("sAcctNum").value.trim();
   const acctName = document.getElementById("sAcctName").value.trim();
+  const acceptingOrders = document.getElementById("sAccepting").value === "true";
+  const openingTime = document.getElementById("sOpenTime").value || "08:00";
+  const closingTime = document.getElementById("sCloseTime").value || "22:00";
+  const workingDays = Array.from(document.querySelectorAll("#sWorkingDays input[data-day]:checked"))
+    .map(input => Number(input.getAttribute("data-day")));
   const bannerFile = document.getElementById("sBannerFile").files[0];
 
   if (!name || !handle) return alert("Store Name and @Handle are required.");
   if (!myVendor && (acctNum.length !== 10 || !acctName)) {
     return alert("Enter a valid 10-digit bank account number and account name for payouts.");
+  }
+  if (workingDays.length === 0) {
+    return alert("Select at least one working day. Use the availability switch to close the store temporarily.");
   }
   if (!handle.startsWith("@")) handle = "@" + handle;
   const slug = handle.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
@@ -270,19 +362,38 @@ async function saveStore() {
     payout_acct_number: acctNum || (myVendor?.payout_acct_number || ""),
     payout_acct_last4: acctNum ? acctNum.slice(-4) : (myVendor?.payout_acct_last4 || ""),
     payout_acct_name: acctName || (myVendor?.payout_acct_name || ""),
-    paystack_subaccount_code: subaccountCode
+    paystack_subaccount_code: subaccountCode,
+    is_accepting_orders: acceptingOrders,
+    opening_time: openingTime,
+    closing_time: closingTime,
+    working_days: workingDays
   };
 
-  const { error } = myVendor
-    ? await db.from("vendors").update(payload).eq("id", myVendor.id)
-    : await db.from("vendors").insert({ ...payload, is_active: false });
+  const saveStoreRow = (row) => myVendor
+    ? db.from("vendors").update(row).eq("id", myVendor.id)
+    : db.from("vendors").insert({ ...row, is_active: false });
+
+  let { error } = await saveStoreRow(payload);
+  let availabilitySkipped = false;
+
+  if (error && /is_accepting_orders|opening_time|closing_time|working_days/i.test(error.message || "")) {
+    const legacyPayload = { ...payload };
+    delete legacyPayload.is_accepting_orders;
+    delete legacyPayload.opening_time;
+    delete legacyPayload.closing_time;
+    delete legacyPayload.working_days;
+    ({ error } = await saveStoreRow(legacyPayload));
+    availabilitySkipped = !error;
+  }
 
   btn.disabled = false;
   btn.textContent = "Save Storefront & Payout";
 
   if (error) return alert(error.message);
   document.getElementById("sAcctNum").value = "";
-  if (!myVendor) {
+  if (availabilitySkipped) {
+    alert("Storefront saved, but availability was not saved. Run supabase/migrations/20261206_vendor_availability.sql, then save again.");
+  } else if (!myVendor) {
     alert("Storefront submitted for Zelo review. It will appear to buyers after an admin approves it and your payout account is confirmed.");
   } else {
     alert(subaccountCode ? `Storefront saved! Subaccount: ${subaccountCode}` : "Storefront saved!");
@@ -350,20 +461,63 @@ async function deleteProduct(id) {
   await loadMyProducts();
 }
 
+function renderVendorEarnings() {
+  const box = document.getElementById("vendorEarnings");
+  if (!box || !myVendor) return;
+
+  const delivered = myOrders.filter(o => (o.dispatch_status || "") === "delivered");
+  const totalEarned = delivered.reduce((sum, order) => sum + orderVendorPayable(order), 0);
+  const pendingPayout = delivered
+    .filter(order => (order.payout_status || "pending") !== "paid")
+    .reduce((sum, order) => sum + orderVendorPayable(order), 0);
+  const paidOut = Math.max(0, totalEarned - pendingPayout);
+  const openNow = isVendorOpenNow(myVendor);
+  const statusText = myVendor.is_active === false
+    ? "Pending review"
+    : (openNow ? "Open now" : "Closed now");
+
+  box.innerHTML = `
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;">
+        <strong>Earnings & Orders</strong>
+        <span class="badge">${escapeHtml(statusText)}</span>
+      </div>
+      <div class="row-2">
+        <div>
+          <div class="lbl" style="margin-top:0;">Total earned</div>
+          <div style="font-size:20px;font-weight:800;">₦${totalEarned.toLocaleString()}</div>
+        </div>
+        <div>
+          <div class="lbl" style="margin-top:0;">Pending payout</div>
+          <div style="font-size:20px;font-weight:800;">₦${pendingPayout.toLocaleString()}</div>
+        </div>
+      </div>
+      <div class="row-2" style="margin-top:12px;">
+        <div class="muted">${myOrders.length} order${myOrders.length === 1 ? "" : "s"} total · ${delivered.length} delivered</div>
+        <div class="muted" style="text-align:right;">₦${paidOut.toLocaleString()} paid out</div>
+      </div>
+      ${vendorSettlementReady ? "" : `<p class="muted" style="margin-top:10px;">Run <code>supabase/migrations/20261204_manual_payouts.sql</code> to enable payout status tracking.</p>`}
+    </div>
+  `;
+}
+
 async function loadMyOrders() {
   if (!myVendor) return;
   const baseColumns = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
+  const settlementColumns = "vendor_commission,vendor_payable,payout_status,payout_date";
   let { data, error } = await db
     .from("orders")
-    .select(`${baseColumns},rider_name,rider_phone`)
+    .select(`${baseColumns},rider_name,rider_phone,${settlementColumns}`)
     .eq("vendor_id", myVendor.id)
     .order("created_at", { ascending: false });
+
+  vendorSettlementReady = !error;
 
   // Keep the orders tab usable before the manual-payout migration is applied.
   if (error) {
     const fallback = await db
       .from("orders")
-      .select(baseColumns)
+      .select(`${baseColumns},rider_name,rider_phone`)
       .eq("vendor_id", myVendor.id)
       .order("created_at", { ascending: false });
     data = fallback.data;
@@ -373,11 +527,13 @@ async function loadMyOrders() {
   const pane = document.getElementById("paneOrders");
   if (error) {
     pane.innerHTML = `<div class="card muted">Could not load orders: ${escapeHtml(error.message)}</div>`;
+    renderVendorEarnings();
     return;
   }
 
   myOrders = data || [];
   document.getElementById("vOrderCount").textContent = myOrders.length;
+  renderVendorEarnings();
 
   if (myOrders.length === 0) {
     pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${escapeHtml(myVendor.name)} yet.</div>`;
@@ -402,6 +558,10 @@ async function loadMyOrders() {
       <div style="font-size:12px;margin-bottom:6px;">
         ${o.courier_name ? `🛵 Courier: <strong>${escapeHtml(o.courier_name)}</strong> · ` : ""}
         ${o.delivery_code_verified ? "🔑 Delivery code verified" : "⏳ Delivery code pending"}
+      </div>
+      <div style="font-size:12px;margin-bottom:6px;">
+        Your payout: <strong>₦${orderVendorPayable(o).toLocaleString()}</strong>
+        ${vendorSettlementReady ? ` · ${escapeHtml((o.payout_status || "pending").replaceAll("_", " "))}` : ""}
       </div>
       <div style="font-size:13px;margin-bottom:8px;">${itemsText}</div>
       <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">

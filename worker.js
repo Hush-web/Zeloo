@@ -237,6 +237,62 @@ function normalizeCourierTier(value) {
   return Object.prototype.hasOwnProperty.call(TIER_ADD_NAIRA, raw) ? raw : "standard";
 }
 
+function parseClockMinutes(value) {
+  const match = String(value ?? "").match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 23 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+function lagosClock(date = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Africa/Lagos",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(date);
+  const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+  const dayIndex = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const day = dayIndex[values.weekday];
+  const minutes = Number(values.hour) * 60 + Number(values.minute);
+  return { day: Number.isInteger(day) ? day : 0, minutes };
+}
+
+function isVendorOpenAt(vendor, date = new Date()) {
+  if (!vendor || vendor.is_active === false) return false;
+  if (vendor.is_accepting_orders === false) return false;
+
+  const opening = parseClockMinutes(vendor.opening_time);
+  const closing = parseClockMinutes(vendor.closing_time);
+  const hasWorkingDays = Array.isArray(vendor.working_days);
+  const workingDays = hasWorkingDays
+    ? vendor.working_days.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6)
+    : [0, 1, 2, 3, 4, 5, 6];
+
+  // Rows created before the availability migration have no schedule columns.
+  if (opening === null && closing === null && !hasWorkingDays) return true;
+  if (opening === null || closing === null) {
+    const { day } = lagosClock(date);
+    return workingDays.includes(day);
+  }
+
+  const { day, minutes } = lagosClock(date);
+  if (opening === closing) return workingDays.includes(day);
+
+  if (opening < closing) {
+    return workingDays.includes(day) && minutes >= opening && minutes < closing;
+  }
+
+  // Overnight hours, e.g. 18:00-02:00. Early-morning minutes belong to the
+  // previous day's schedule.
+  if (minutes >= opening) return workingDays.includes(day);
+  if (minutes < closing) return workingDays.includes((day + 6) % 7);
+  return false;
+}
+
 function parseCartItems(rawItems) {
   if (!Array.isArray(rawItems)) {
     return { ok: false, status: 400, error: "Invalid cart items" };
@@ -265,10 +321,26 @@ async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyBy
   }
 
   const sbHeaders = serviceHeaders(env);
-  const vendorRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=id,name,delivery_fee,zone,is_active`,
+  const baseVendorColumns = "id,name,delivery_fee,zone,is_active";
+  const availabilityColumns = "is_accepting_orders,opening_time,closing_time,working_days";
+  let vendorRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=${baseVendorColumns},${availabilityColumns}`,
     { headers: sbHeaders }
   );
+
+  if (!vendorRes.ok) {
+    // Keep checkout working if the availability migration has not been applied.
+    const detail = (await vendorRes.text()).slice(0, 500);
+    console.error("checkout vendor availability lookup failed, using fallback:", {
+      vendorId,
+      status: vendorRes.status,
+      detail
+    });
+    vendorRes = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=${baseVendorColumns}`,
+      { headers: sbHeaders }
+    );
+  }
 
   if (!vendorRes.ok) {
     const detail = (await vendorRes.text()).slice(0, 500);
@@ -285,6 +357,17 @@ async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyBy
   if (vendor.is_active === false) {
     console.error("checkout vendor inactive", { vendorId, name: vendor.name });
     return { ok: false, status: 400, error: "Selected store is unavailable" };
+  }
+  if (!isVendorOpenAt(vendor)) {
+    console.error("checkout vendor closed", {
+      vendorId,
+      name: vendor.name,
+      isAcceptingOrders: vendor.is_accepting_orders,
+      opening: vendor.opening_time,
+      closing: vendor.closing_time,
+      workingDays: vendor.working_days
+    });
+    return { ok: false, status: 400, error: "Selected store is closed right now" };
   }
 
   const idsParam = Array.from(qtyByProductId.keys())

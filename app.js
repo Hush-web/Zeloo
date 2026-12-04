@@ -151,9 +151,12 @@ function renderVendors() {
   }
   box.innerHTML = vendors.map(v => {
     const feeTag = v.delivery_fee === 0 ? "Free" : `₦${v.delivery_fee}`;
-    const promoBadge = v.delivery_fee === 0 ? "Free Delivery" : (v.promo || `₦${v.delivery_fee} Dispatch`);
+    const openNow = isVendorOpenNow(v);
+    const promoBadge = openNow
+      ? (v.delivery_fee === 0 ? "Free Delivery" : (v.promo || `₦${v.delivery_fee} Dispatch`))
+      : "Closed now";
     return `
-      <div class="v-card" data-open-slug="${escapeHtml(v.slug)}">
+      <div class="v-card" data-open-slug="${escapeHtml(v.slug)}"${openNow ? "" : ' style="opacity:.72;"'}>
         <div class="v-banner">
           <img class="v-banner-img" src="${safeUrl(v.banner_url, FALLBACK_BANNER)}" alt="" loading="lazy">
           <span class="v-promo">${escapeHtml(promoBadge)}</span>
@@ -183,7 +186,9 @@ function renderFeed() {
     feed.innerHTML = `<div class="empty-state">No items found yet.</div>`;
     return;
   }
-  feed.innerHTML = filtered.map(p => `
+  feed.innerHTML = filtered.map(p => {
+    const openNow = isVendorOpenNow(p.vendors);
+    return `
     <div class="p-card">
       <img class="p-img" src="${safeUrl(p.image_url, FALLBACK_FOOD)}" alt="${escapeHtml(p.name)}" loading="lazy">
       <div class="p-info">
@@ -192,17 +197,19 @@ function renderFeed() {
         <div class="p-desc">${escapeHtml(p.description || "")}</div>
         <div class="p-price">₦${Number(p.price).toLocaleString()}</div>
         <div class="p-actions">
-          <button class="btn-add" data-add-id="${escapeHtml(p.id)}" data-instant="false">+ Add</button>
-          <button class="btn-buy" data-add-id="${escapeHtml(p.id)}" data-instant="true">Buy Now</button>
+          <button class="btn-add" data-add-id="${escapeHtml(p.id)}" data-instant="false"${openNow ? "" : " disabled"}>${openNow ? "+ Add" : "Closed"}</button>
+          <button class="btn-buy" data-add-id="${escapeHtml(p.id)}" data-instant="true"${openNow ? "" : " disabled"}>${openNow ? "Buy Now" : "Closed now"}</button>
         </div>
       </div>
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
 
 function openStore(slug) {
   const v = vendors.find(x => x.slug === slug);
   if (!v) return;
+  const openNow = isVendorOpenNow(v);
   currentStoreSlug = v.slug;
   switchView("storeView");
 
@@ -211,7 +218,9 @@ function openStore(slug) {
   document.getElementById("stHandle").textContent = v.handle;
   document.getElementById("stBio").textContent = v.bio || "";
   document.getElementById("stRating").textContent = "👍 " + (v.rating || "98%");
-  document.getElementById("stTime").textContent = v.prep_time || "20-35'";
+  document.getElementById("stTime").textContent = openNow
+    ? (v.prep_time || "20-35'")
+    : "Closed now";
   document.getElementById("stFee").textContent = v.delivery_fee === 0 ? "Free" : "₦" + v.delivery_fee;
 
   const storeItems = products.filter(p => p.vendor_id === v.id);
@@ -225,7 +234,7 @@ function openStore(slug) {
           </div>
           <div>
             <div class="g-price">₦${Number(p.price).toLocaleString()}</div>
-            <button class="btn-buy" style="width:100%;padding:9px;" data-add-id="${escapeHtml(p.id)}" data-instant="false">+ Add to Bag</button>
+            <button class="btn-buy" style="width:100%;padding:9px;" data-add-id="${escapeHtml(p.id)}" data-instant="false"${openNow ? "" : " disabled"}>${openNow ? "+ Add to Bag" : "Closed now"}</button>
           </div>
         </div>
       `).join("")
@@ -241,6 +250,10 @@ function shareStore() {
 function addItem(id, instantBuy) {
   const item = products.find(p => p.id === id);
   if (!item) return;
+  if (!isVendorOpenNow(item.vendors)) {
+    alert(`${item.vendors.name} is closed right now. Please try again during their working hours.`);
+    return;
+  }
 
   if (cart.length > 0 && cart[0].vendor_id !== item.vendor_id) {
     if (!confirm(`Your bag has items from ${cart[0].vendor_name}. Start a new bag with ${item.vendors.name}?`)) return;
@@ -294,6 +307,56 @@ function addItem(id, instantBuy) {
     if (/^https?:\/\//i.test(s) || /^\//.test(s)) return escapeHtml(s);
     return escapeHtml(fallback);
   }
+
+  function parseClockMinutes(value) {
+    const match = String(value ?? "").match(/^(\d{1,2}):(\d{2})/);
+    if (!match) return null;
+    const hours = Number(match[1]);
+    const minutes = Number(match[2]);
+    if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours > 23 || minutes > 59) return null;
+    return hours * 60 + minutes;
+  }
+
+  function lagosClock(date = new Date()) {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Africa/Lagos",
+      weekday: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23"
+    }).formatToParts(date);
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const dayIndex = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const day = dayIndex[values.weekday];
+    return {
+      day: Number.isInteger(day) ? day : 0,
+      minutes: Number(values.hour) * 60 + Number(values.minute)
+    };
+  }
+
+  function isVendorOpenNow(vendor, date = new Date()) {
+    if (!vendor || vendor.is_active === false) return false;
+    if (vendor.is_accepting_orders === false) return false;
+
+    const opening = parseClockMinutes(vendor.opening_time);
+    const closing = parseClockMinutes(vendor.closing_time);
+    const hasWorkingDays = Array.isArray(vendor.working_days);
+    const workingDays = hasWorkingDays
+      ? vendor.working_days.map(Number).filter(day => Number.isInteger(day) && day >= 0 && day <= 6)
+      : [0, 1, 2, 3, 4, 5, 6];
+
+    if (opening === null && closing === null && !hasWorkingDays) return true;
+    if (opening === null || closing === null) return workingDays.includes(lagosClock(date).day);
+
+    const { day, minutes } = lagosClock(date);
+    if (opening === closing) return workingDays.includes(day);
+    if (opening < closing) {
+      return workingDays.includes(day) && minutes >= opening && minutes < closing;
+    }
+    if (minutes >= opening) return workingDays.includes(day);
+    if (minutes < closing) return workingDays.includes((day + 6) % 7);
+    return false;
+  }
   const PLATFORM_FEE_NAIRA = 300;
   const DEFAULT_VENDOR_DELIVERY_FEE_NAIRA = 1000;
 
@@ -328,11 +391,20 @@ function addItem(id, instantBuy) {
     const fee = qty > 0 ? quote.fee : 0;
     const platFee = qty > 0 ? PLATFORM_FEE_NAIRA : 0;
     const grandTotal = sub + fee + platFee;
+    const liveVendor = cart.length > 0
+      ? vendors.find(v => String(v.id) === String(cart[0].vendor_id))
+      : null;
+    const vendorOpen = Boolean(liveVendor) && isVendorOpenNow(liveVendor);
+    const vendorState = !liveVendor ? " · Unavailable" : (vendorOpen ? "" : " · Closed now");
 
     document.getElementById("cartFloat").style.display = qty > 0 ? "block" : "none";
     document.getElementById("cCount").textContent = qty;
     document.getElementById("cTotal").textContent = grandTotal.toLocaleString();
-    document.getElementById("checkoutVendorLabel").textContent = cart.length > 0 ? `Store: ${cart[0].vendor_name}` : "";
+    document.getElementById("checkoutVendorLabel").textContent = cart.length > 0
+      ? `Store: ${cart[0].vendor_name}${vendorState}`
+      : "";
+    const payBtn = document.getElementById("paystackBtn");
+    if (payBtn) payBtn.disabled = cart.length > 0 && !vendorOpen;
 
     document.getElementById("subTotal").textContent = sub.toLocaleString();
     document.getElementById("delFeeText").textContent = `₦${fee.toLocaleString()}`;
@@ -364,6 +436,13 @@ function closeCheckout() { document.getElementById("sheetBg").style.display = "n
 async function triggerPaystack() {
   if (!db) return alert("Supabase not configured in config.js");
   if (cart.length === 0) return alert("Your bag is empty.");
+  const liveVendor = vendors.find(v => String(v.id) === String(cart[0].vendor_id));
+  if (!liveVendor) {
+    return alert("This store is no longer available. Please clear your bag and choose another store.");
+  }
+  if (!isVendorOpenNow(liveVendor)) {
+    return alert(`${liveVendor.name} is closed right now. Please try again during their working hours.`);
+  }
 
   const name = document.getElementById("custName").value.trim();
   const phone = document.getElementById("custPhone").value.trim();

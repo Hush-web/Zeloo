@@ -399,5 +399,59 @@ await withFetch(
   }
 );
 
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([{ ...quoteVendor, is_accepting_orders: false }]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/quote", { method: "POST", body: JSON.stringify(quoteBody), env: quoteEnv });
+    body = await res.json();
+    check(
+      "quote manually closed vendor -> 400",
+      res.status === 400 && /closed/i.test(body.error || ""),
+      `status ${res.status} ${JSON.stringify(body)}`
+    );
+  }
+);
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([{ ...quoteVendor, working_days: [] }]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/quote", { method: "POST", body: JSON.stringify(quoteBody), env: quoteEnv });
+    body = await res.json();
+    check(
+      "quote closed working days -> 400",
+      res.status === 400 && /closed/i.test(body.error || ""),
+      `status ${res.status} ${JSON.stringify(body)}`
+    );
+  }
+);
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([{ ...vendor, is_accepting_orders: false }]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout", { method: "POST", body: JSON.stringify(basePayload), env });
+    body = await res.json();
+    check(
+      "checkout closed vendor -> 400 before payment",
+      res.status === 400 && /closed/i.test(body.error || ""),
+      `status ${res.status} ${JSON.stringify(body)}`
+    );
+  }
+);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -87,6 +87,8 @@
         <button type="button" id="tStore">Store & Payout</button>
       </div>
 
+      <div id="vendorEarnings"></div>
+
       <!-- TAB A: 3RD-PARTY ORDER DISPATCH -->
       <div id="paneOrders"></div>
 
@@ -191,6 +193,38 @@
               <input type="text" id="sAcctName" class="field" placeholder="Account Holder Name">
             </div>
           </div>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;">
+          <strong style="font-size:13px;">Store Availability</strong>
+
+          <label class="lbl">Accepting Orders Now</label>
+          <select id="sAccepting" class="field">
+            <option value="true">Open — accepting orders</option>
+            <option value="false">Closed — not accepting orders</option>
+          </select>
+
+          <div class="row-2">
+            <div>
+              <label class="lbl">Opening Time</label>
+              <input type="time" id="sOpenTime" class="field" value="08:00">
+            </div>
+            <div>
+              <label class="lbl">Closing Time</label>
+              <input type="time" id="sCloseTime" class="field" value="22:00">
+            </div>
+          </div>
+
+          <label class="lbl">Working Days</label>
+          <div id="sWorkingDays" style="display:flex;flex-wrap:wrap;gap:10px;font-size:12px;font-weight:700;">
+            <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="1" checked> Mon</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="2" checked> Tue</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="3" checked> Wed</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="4" checked> Thu</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="5" checked> Fri</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="6" checked> Sat</label>
+            <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="0" checked> Sun</label>
+          </div>
+          <p class="muted" style="margin-top:8px;">Times use Africa/Lagos. Buyers cannot pay while your store is closed.</p>
 
           <button type="button" id="saveStoreBtn" class="btn-primary">Save Storefront & Payout</button>
         </div>

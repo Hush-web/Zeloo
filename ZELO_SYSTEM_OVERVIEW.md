@@ -5,7 +5,7 @@
 **Codebase:** `/public/zeloo`  
 **Live buyer app:** `https://zeloo.zellong.workers.dev`  
 **Live API:** `https://zelo-api.zellong.workers.dev`  
-**Snapshot:** commit `bb82eb5`, 3 December 2026
+**Snapshot:** commit `9d2a570`, 4 December 2026
 
 > This document describes the system as it exists today and then describes how the delivery service should work as Zelo grows. Read the "As-built" sections as facts about the current code. Read the "Target" sections as recommended design, not current behaviour.
 
@@ -20,8 +20,8 @@ The system has three user-facing portals:
 | Portal | User | Main jobs |
 |---|---|---|
 | Buyer marketplace | Anyone | Browse vendors and products, build a one-vendor cart, pay with Paystack, track an order, show a delivery code to the rider |
-| Vendor Studio | Store owner | Sign up, create a storefront, add payout details, publish products, view orders, update fulfilment, add rider details, verify delivery |
-| Admin Console | Zelo operator | View all orders and stores, pause/activate stores, coordinate vendor and rider handoff over WhatsApp, verify delivery |
+| Vendor Studio | Store owner | Sign up, create a storefront, add payout details, publish products, view orders and earnings, set open/closed and working hours, update fulfilment, add rider details, verify delivery |
+| Admin Console | Zelo operator | View all orders, vendors, listings, earnings and pending payouts, pause/activate stores, coordinate vendor and rider handoff over WhatsApp, verify delivery |
 
 The technical stack is intentionally small:
 
@@ -42,13 +42,15 @@ That invariant is now true for checkout after the recent hardening. It was not t
 
 The biggest remaining gaps are operational and financial, not cosmetic:
 
-1. **Phase 2 is not applied yet.** Until it is, a vendor can update any column on their own orders and can read `delivery_code` directly through PostgREST. Treat this as a live P0, not a future migration.
+1. **Phase 2 is applied.** Vendors can no longer update sensitive order columns, select `delivery_code`, or mark an order delivered without code verification. The Worker and database now enforce the hardened path.
 2. Paystack payment is still initialised in the browser, so a payment can succeed and then fail to create an order if the callback is lost.
 3. There is no Paystack webhook, so Paystack is not yet the durable source of truth for "paid".
 4. Vendor payout splits are configured but not actually used on transactions. Settlement is manual.
-5. The delivery code code path now generates six digits and stores a SHA-256 hash for new orders, but the database migration that makes the column text and hides it from vendors is still pending. Legacy four-digit plaintext orders remain until verified once.
+5. The delivery code path now generates six digits and stores a SHA-256 hash for new orders. Legacy four-digit plaintext orders remain accepted until verified once, when the Worker rewrites them as a hash.
 6. Vendor onboarding now starts stores inactive and requires admin activation after payout setup, but there is still no identity/bank-account ownership verification.
-7. The delivery service is coordinated manually over WhatsApp. There is no rider app, rider pool, assignment table, or automated rider payout.
+7. Two active stores in the current test dataset still have null Paystack subaccounts. They are accepted as test data for now; before launch they must be paused or given payout accounts.
+8. The delivery service is coordinated manually over WhatsApp. There is no rider app, rider pool, assignment table, or automated rider payout.
+9. Vendor open/closed and working hours require `20261206_vendor_availability.sql`. Until it is applied, the Worker keeps the old always-open checkout behaviour and the vendor form cannot save availability fields.
 
 ---
 
@@ -59,8 +61,8 @@ The biggest remaining gaps are operational and financial, not cosmetic:
 | Actor | Authenticated? | Interface | Responsibility |
 |---|---|---|---|
 | Buyer | No buyer account today | `index.html` | Browse, cart, checkout, pay, track, give code to rider |
-| Vendor | Yes, Supabase Auth | `vendor.html` | Storefront, menu, payout setup, fulfilment, rider details, delivery verification |
-| Zelo admin | Yes, Supabase Auth plus `admin_users` membership | `admin.html` | Dispatch coordination, store activation, global order view, delivery verification |
+| Vendor | Yes, Supabase Auth | `vendor.html` | Storefront, menu, payout setup, earnings, availability and working hours, fulfilment, rider details, delivery verification |
+| Zelo admin | Yes, Supabase Auth plus `admin_users` membership | `admin.html` | Dispatch coordination, store activation, vendor earnings/listings overview, global order view, delivery verification |
 | Third-party rider | No Zelo account today | WhatsApp / phone | Pick up from vendor, deliver to buyer, collect the buyer's code |
 | Paystack | External service | API and Inline popup | Collect money, verify transactions, hold subaccounts |
 | Supabase | Backend platform | Auth, REST, RPC, Storage | Persist data, enforce RLS, run SQL functions |
@@ -159,17 +161,21 @@ This split is simple and cheap. The trade-off is that the frontend bundle is gen
 |---|---|---|
 | `index.html` | Buyer UI | Marketplace, storefront view, cart sheet, checkout fields, tracking view, CSP, Supabase/Paystack script tags |
 | `app.js` | Buyer logic | Catalog load, cart, cart rehydration, zone/tier selection, preflight quote, Paystack Inline, order submission, tracking render |
-| `vendor.html` | Vendor UI | Signup/login, store and payout form, product form, order list |
-| `vendor.js` | Vendor logic | Auth, store save, Paystack subaccount call, product CRUD, order load, rider info save, status update, delivery verification |
-| `admin.html` | Admin UI | Login, stats, order list, store list |
-| `admin.js` | Admin logic | Admin gate via `admin_users`, load all orders/stores, WhatsApp dispatch links, store toggle, delivery verification |
+| `vendor.html` | Vendor UI | Signup/login, store and payout form, availability hours, product form, earnings summary, order list |
+| `vendor.js` | Vendor logic | Auth, store save, availability save, Paystack subaccount call, product CRUD, earnings calculation, order load, rider info save, status update, delivery verification |
+| `admin.html` | Admin UI | Login, stats, order list, vendor directory, earnings and pending payouts, store list |
+| `admin.js` | Admin logic | Admin gate via `admin_users`, load orders/vendors/products, earnings and listing summaries, WhatsApp dispatch links, store toggle, delivery verification |
 | `worker.js` | API Worker | CORS, auth, quote, checkout, tracking, delivery verification, subaccount creation, PII cron |
 | `config.js` | Public config | Supabase URL and anon key, Paystack public key, Worker URL |
 | `wrangler.toml` | Worker config | Worker name, entry point, compatibility date, hourly cron trigger |
 | `scripts/build-frontend.mjs` | Build | Embeds the static frontend into `frontend-worker.mjs` |
 | `scripts/smoke.sh` | Operations | Post-deploy smoke checks |
 | `supabase/migrations/20261202_security_hardening_phase1.sql` | Database | Applied: unique Paystack reference index, privileged RPC revocation, tracking service-role grant |
-| `supabase/migrations/20261203_security_hardening_phase2.sql` | Database | Prepared: vendor order-update trigger, grant revokes, tracking service-role-only revoke |
+| `supabase/migrations/20261203_security_hardening_phase2.sql` | Database | Applied: vendor order-update trigger, grant revokes, tracking service-role-only revoke |
+| `supabase/migrations/20261204_manual_payouts.sql` | Database | Prepared: vendor/rider settlement columns, payout indexes, settlement trigger |
+| `supabase/migrations/20261205_payout_tabs_vendor_accounts.sql` | Database | Prepared: payout tab columns and vendor payout account number |
+| `supabase/migrations/20261205_security_hardening_phase2.sql` | Database | Prepared: rider whitelist fix, payout revert guard, payout batch ID |
+| `supabase/migrations/20261206_vendor_availability.sql` | Database | Prepared: vendor open/closed switch, working hours, working days |
 | `.github/workflows/deploy-worker.yml` | CI/CD | Deploys `zelo-api`, sets cron, builds and deploys `zeloo` |
 | `frontend-worker.mjs` | Generated | Build output. Do not edit by hand. |
 | `ZELO_SYSTEM_OVERVIEW.md` | Documentation | This document |
@@ -178,11 +184,11 @@ This split is simple and cheap. The trade-off is that the frontend bundle is gen
 
 **Buyer:** `app.js` calls `bindControls()`, `renderPills()`, `syncCart()`, and `loadMarketplace()`. `loadMarketplace()` fetches vendors and products, then calls `rehydrateCart()`. `triggerPaystack()` is the main checkout controller.
 
-**Vendor:** `vendor.js` calls `checkSession()` on load. `saveStore()` handles storefront and payout setup. `addProduct()` publishes menu items. `loadMyOrders()` renders orders. `saveRider()` stores free-text rider info. `updateStatus()` updates fulfilment; selecting `delivered` routes through `/api/verify-delivery`.
+**Vendor:** `vendor.js` calls `checkSession()` on load. `saveStore()` handles storefront, payout, open/closed, and working hours. `addProduct()` publishes menu items. `loadMyOrders()` renders orders and `renderVendorEarnings()` summarizes earned, pending, and paid amounts. `saveRider()` stores free-text rider info. `updateStatus()` updates fulfilment; selecting `delivered` routes through `/api/verify-delivery`.
 
-**Admin:** `admin.js` calls `checkAdmin()` after a session check. `loadAll()` fetches all orders and stores. `renderOrders()` builds the dispatch view and WhatsApp links. `verifyAndDeliver()` calls `/api/verify-delivery`. `toggleStore()` pauses or activates a vendor.
+**Admin:** `admin.js` calls `checkAdmin()` after a session check. `loadAll()` fetches orders, vendors, and products. `renderOrders()` builds the dispatch view and WhatsApp links. `renderStores()` shows each vendor's open/closed state, hours, earnings, pending payout, and listings. `verifyAndDeliver()` calls `/api/verify-delivery`. `toggleStore()` pauses or activates a vendor.
 
-**Worker:** `export default { fetch, scheduled }`. `buildOrderQuote()` is the single pricing function used by both `/api/quote` and `/api/checkout`. `verifyPaystackTransaction()` calls Paystack. `trackOrder()` calls the tracking RPC with service role first and anon as a fallback.
+**Worker:** `export default { fetch, scheduled }`. `buildOrderQuote()` is the single pricing and availability function used by both `/api/quote` and `/api/checkout`. It rejects paused vendors and vendors outside their Lagos working hours. `verifyPaystackTransaction()` calls Paystack. `trackOrder()` calls the tracking RPC with service role first and anon as a fallback.
 
 ---
 
@@ -211,8 +217,12 @@ A storefront. Called "store" in some UI copy.
 | `payout_bank` | Bank label |
 | `payout_acct_last4` | Last four digits only |
 | `payout_acct_name` | Account name |
+| `payout_acct_number` | Full payout account number, stored for admin manual transfers |
 | `paystack_subaccount_code` | Paystack subaccount code, if created |
-| `is_active` | Whether the store is open/visible |
+| `is_active` | Admin approval/suspension switch; inactive stores are hidden and cannot checkout |
+| `is_accepting_orders` | Vendor's temporary open/closed switch |
+| `opening_time`, `closing_time` | Vendor working hours in Africa/Lagos |
+| `working_days` | Smallint array, 0 = Sunday through 6 = Saturday |
 | `rating`, `promo`, `address`, `phone`, `whatsapp_phone` | Display/operations fields used by the UI where present |
 | `created_at` | Creation timestamp |
 
@@ -251,6 +261,14 @@ A buyer order. The item list is a snapshot, not a live join to `products`.
 | `delivery_fee` | Delivery fee in Naira |
 | `platform_fee` | Zelo platform fee in Naira |
 | `total_amount` | Total charged in Naira |
+| `vendor_commission` | Zelo commission in Naira, derived from item snapshot |
+| `vendor_payable` | Amount owed to the vendor in Naira |
+| `payout_status` | `pending` or `paid` for vendor settlement |
+| `payout_date` | Vendor payout timestamp, if recorded |
+| `payout_batch_id` | Batch identifier used when marking a vendor/rider payout paid |
+| `rider_name`, `rider_phone` | Structured third-party rider details |
+| `rider_payout_status` | `pending` or `paid` for rider settlement |
+| `rider_payout_date` | Rider settlement timestamp, if recorded |
 | `courier_name` | Courier label/tier and zone |
 | `rider_info` | Free-text third-party rider details |
 | `rider_note` | Buyer note for the rider |
@@ -317,15 +335,13 @@ All amounts in the application and database are in **Naira**. Paystack expects *
 
 If the business intends zone-based pricing, this is a product and engineering gap. Right now there are two pricing models in the code: a dead zone-fee table and a live vendor-fee-plus-tier model. The CTO should decide which one is canonical.
 
-### 6.2 What is computed but not persisted
+### 6.2 Vendor and rider ledgers
 
-`buildOrderQuote()` returns `vendorCommissionNaira` and `vendorPayoutNaira`, and `/api/checkout` returns them to the browser. However, `create_zelo_order` is not passed these values. The order row stores subtotal, delivery fee, platform fee, and total, but not the commission or vendor payout.
+`buildOrderQuote()` returns `vendorCommissionNaira` and `vendorPayoutNaira`. Checkout persists those values onto the order through the settlement columns (`vendor_commission`, `vendor_payable`), and the database trigger can derive them from the item snapshot if the Worker write is skipped.
 
-Consequences:
+The admin **Payouts & Ledger** tab groups delivered orders with `payout_status = pending` by vendor, and delivered orders with `rider_payout_status = pending` by rider phone/name. Marking a batch paid sets the status, payout date, and a shared `payout_batch_id`, then generates a WhatsApp receipt. Paid payouts cannot be reverted by the current database guard.
 
-- There is no per-order vendor payable ledger.
-- There is no per-order rider payable ledger, even though the UI labels `delivery_fee` as the rider payout.
-- Reconciliation requires recomputing commission from the item snapshot and category rules.
+Settlement is still manual: Zelo holds the buyer payment and pays vendors/riders outside Paystack split. The vendor portal now shows total earned, pending payout, and paid-out amounts from the same order rows.
 
 ### 6.3 Paystack split status
 
@@ -385,6 +401,7 @@ sequenceDiagram
 - `vendorId` is present.
 - Cart items are an array of positive integer quantities, each 1-50.
 - Vendor exists and `is_active` is not false.
+- Vendor is accepting orders and the current Africa/Lagos time is inside their working hours.
 - Every product exists, belongs to the vendor, and is `in_stock`.
 - The number of distinct returned products equals the number requested.
 
@@ -396,7 +413,7 @@ It then computes the quote from database prices and returns `vendorId`, `vendorN
 
 1. Validates reference format and required buyer fields.
 2. Re-parses the cart and recomputes the quote from the database.
-3. Rejects inactive vendors, missing products, out-of-stock products, and vendor/product mismatches.
+3. Rejects inactive vendors, closed/outside-hours vendors, missing products, out-of-stock products, and vendor/product mismatches.
 4. Verifies the Paystack transaction with the secret key: status must be `success`, currency `NGN`, and paid amount must be at least the expected total.
 5. Rejects an already-used `paystack_ref` with HTTP 409.
 6. Generates a `ZLO-######` order code and a six-digit delivery code, and hashes the delivery code before storage.
@@ -414,7 +431,7 @@ Test checkout is enabled only when `ENVIRONMENT=staging` **and** `PAYSTACK_SECRE
 
 The preflight quote reduces the chance of charging a buyer for an invalid cart, but it does not eliminate the race:
 
-- A vendor can be paused, a product can go out of stock, or a price can change between quote and checkout.
+- A vendor can be paused or close for the day, a product can go out of stock, or a price can change between quote and checkout.
 - The buyer is charged first; checkout revalidates second.
 - If revalidation fails, the buyer has paid and no order is created. The frontend shows the Paystack reference and asks the buyer to contact support.
 
@@ -500,7 +517,7 @@ This duplication is a design smell. The target model should have one canonical f
 7. Worker checks the authenticated user is an admin or the vendor owner, rate-limits to 8 attempts per 10 minutes per user/order, hashes the input, compares it to the stored hash (or compares plaintext for legacy rows), and on success marks the order delivered and rewrites legacy plaintext as a hash.
 8. Tracking never returns the code.
 
-The six-digit hashing is implemented in the Worker, but the phase-2 migration must be applied for the `delivery_code` column to accept a 64-character hash and for the column to be hidden from authenticated browser clients. Until then, the old plaintext path remains operational.
+The six-digit hashing is implemented in the Worker, and phase 2 is applied: `delivery_code` accepts a 64-character hash and is hidden from authenticated browser clients. Legacy plaintext rows are still accepted by the Worker for compatibility and are upgraded to a hash on first successful verification.
 
 The proof-of-delivery chain is indirect: the buyer gives the code to the rider, the rider relays it to the vendor/admin, and the vendor/admin types it in. Because the vendor is not at the drop-off, the code proves the buyer and rider met, not that the vendor witnessed the handoff. Admin verification is only as strong as the rider's honesty. A rider-side confirmation or buyer-side confirmation would close that gap.
 
