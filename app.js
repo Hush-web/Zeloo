@@ -244,19 +244,24 @@ function openStore(slug) {
 function shareStore() {
   const url = `${window.location.origin}${window.location.pathname}?vendor=${currentStoreSlug}`;
   navigator.clipboard?.writeText(url);
-  alert("Storefront link copied:\n" + url);
+  showToast("Storefront link copied:\n" + url, "success");
 }
 
-function addItem(id, instantBuy) {
+async function addItem(id, instantBuy) {
   const item = products.find(p => p.id === id);
   if (!item) return;
   if (!isVendorOpenNow(item.vendors)) {
-    alert(`${item.vendors.name} is closed right now. Please try again during their working hours.`);
+    showToast(`${item.vendors.name} is closed right now. Please try again during their working hours.`, "warning");
     return;
   }
 
   if (cart.length > 0 && cart[0].vendor_id !== item.vendor_id) {
-    if (!confirm(`Your bag has items from ${cart[0].vendor_name}. Start a new bag with ${item.vendors.name}?`)) return;
+    const startNew = await showConfirm({
+      title: "Start a new bag?",
+      message: `Your bag has items from ${cart[0].vendor_name}. Start a new bag with ${item.vendors.name}?`,
+      confirmText: "Start new bag"
+    });
+    if (!startNew) return;
     cart = [];
   }
 
@@ -434,14 +439,22 @@ function openCheckout() {
 function closeCheckout() { document.getElementById("sheetBg").style.display = "none"; }
 
 async function triggerPaystack() {
-  if (!db) return alert("Supabase not configured in config.js");
-  if (cart.length === 0) return alert("Your bag is empty.");
+  if (!db) {
+    showToast("The app is not connected to its database. Please contact support.", "error");
+    return;
+  }
+  if (cart.length === 0) {
+    showToast("Your bag is empty.", "warning");
+    return;
+  }
   const liveVendor = vendors.find(v => String(v.id) === String(cart[0].vendor_id));
   if (!liveVendor) {
-    return alert("This store is no longer available. Please clear your bag and choose another store.");
+    showToast("This store is no longer available. Please clear your bag and choose another store.", "error");
+    return;
   }
   if (!isVendorOpenNow(liveVendor)) {
-    return alert(`${liveVendor.name} is closed right now. Please try again during their working hours.`);
+    showToast(`${liveVendor.name} is closed right now. Please try again during their working hours.`, "warning");
+    return;
   }
 
   const name = document.getElementById("custName").value.trim();
@@ -453,7 +466,8 @@ async function triggerPaystack() {
   const note = document.getElementById("noteField").value.trim();
 
   if (!name || !phone || !email || !addr) {
-    return alert("Please enter your Name, Phone Number, Email, and Delivery Address.");
+    showToast("Please enter your Name, Phone Number, Email, and Delivery Address.", "warning");
+    return;
   }
 
   const vendorId = cart[0].vendor_id;
@@ -552,16 +566,19 @@ async function triggerPaystack() {
     serverQuote = quoteData;
   } catch (err) {
     console.error("Checkout preflight failed:", err);
-    return alert("Checkout could not start:\n" + err.message + "\n\nYou have not been charged.");
+    showToast(friendlyError(err, "Checkout could not start. You have not been charged."), "error");
+    return;
   }
 
   if (String(serverQuote.vendorId) !== String(vendorId)) {
-    return alert("Your bag no longer matches this store. Please refresh the store and try again.\n\nYou have not been charged.");
+    showToast("Your bag no longer matches this store. Please refresh the store and try again. You have not been charged.", "error");
+    return;
   }
 
   const quotedTotal = Number(serverQuote.totalAmount);
   if (!Number.isFinite(quotedTotal) || quotedTotal <= 0) {
-    return alert("Checkout could not start: invalid total.\n\nYou have not been charged.");
+    showToast("Checkout could not start because the total was invalid. You have not been charged.", "error");
+    return;
   }
 
   onlinePayNaira = quotedTotal;
@@ -590,7 +607,8 @@ async function triggerPaystack() {
             finalizeOrder(order);
           } catch (err) {
             console.error("Checkout error:", err);
-            alert("Payment received, but the order could not be created:\n" + err.message + "\n\nReference: " + res.reference + "\nPlease contact support with this reference.");
+            const reason = friendlyError(err, "Payment received, but the order could not be created.");
+            showToast(`${reason}\n\nReference: ${res.reference}\nPlease contact support with this reference.`, "error", 8000);
           }
         })();
       },
@@ -598,12 +616,17 @@ async function triggerPaystack() {
     });
     handler.openIframe();
   } else {
-    if (confirm(`[Test Checkout]\nPay ₦${onlinePayNaira.toLocaleString()} for items from ${cart[0].vendor_name}?\n\nThis only succeeds on a staging Worker with a Paystack test key.`)) {
+    const proceed = await showConfirm({
+      title: "Test checkout",
+      message: `Pay ₦${onlinePayNaira.toLocaleString()} for items from ${cart[0].vendor_name}?\n\nThis only succeeds on a staging Worker with a Paystack test key.`,
+      confirmText: "Pay test amount"
+    });
+    if (proceed) {
       try {
         const order = await submitVerifiedOrder("PSK_TEST_" + Date.now());
         finalizeOrder(order);
       } catch (err) {
-        alert("Test checkout failed: " + err.message);
+        showToast(friendlyError(err, "Test checkout failed. Please try again."), "error");
       }
     }
   }
@@ -616,7 +639,8 @@ async function lookupOrder(preserveExisting = false) {
   const box = document.getElementById("trackResult");
 
   if (!code || !email) {
-    return alert("Enter both your Order Code and checkout Email.");
+    showToast("Enter both your Order Code and checkout Email.", "warning");
+    return;
   }
 
   if (!preserveExisting) {

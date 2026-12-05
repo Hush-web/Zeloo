@@ -1,0 +1,274 @@
+.zelo-toast-root {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.zelo-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 16px;
+  background: #FFFFFF;
+  border: 1px solid #E5E7EB;
+  border-left: 4px solid #3B82F6;
+  border-radius: 10px;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08);
+  color: #111827;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: left;
+  pointer-events: auto;
+  cursor: pointer;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.zelo-toast.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.zelo-toast.is-leaving {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.zelo-toast-icon {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  color: #3B82F6;
+}
+
+.zelo-toast-icon svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.zelo-toast-message {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.zelo-toast-close {
+  flex: 0 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: -2px -4px 0 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: #9CA3AF;
+  font-family: inherit;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.zelo-toast-close:hover {
+  color: #6B7280;
+}
+
+.zelo-toast-close:focus-visible {
+  outline: 2px solid #0F172A;
+  outline-offset: 1px;
+}
+
+.zelo-toast-success {
+  border-left-color: #22C55E;
+}
+
+.zelo-toast-success .zelo-toast-icon {
+  color: #22C55E;
+}
+
+.zelo-toast-error {
+  border-left-color: #EF4444;
+}
+
+.zelo-toast-error .zelo-toast-icon {
+  color: #EF4444;
+}
+
+.zelo-toast-warning {
+  border-left-color: #F59E0B;
+}
+
+.zelo-toast-warning .zelo-toast-icon {
+  color: #F59E0B;
+}
+
+.zelo-toast-info {
+  border-left-color: #3B82F6;
+}
+
+.zelo-toast-info .zelo-toast-icon {
+  color: #3B82F6;
+}
+
+.zelo-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.zelo-confirm-overlay.is-visible {
+  opacity: 1;
+}
+
+.zelo-confirm-card {
+  width: min(440px, 100%);
+  padding: 22px;
+  background: #FFFFFF;
+  border: 1px solid #E5E7EB;
+  border-radius: 14px;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.22);
+  color: #0F172A;
+  font-family: inherit;
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.zelo-confirm-overlay.is-visible .zelo-confirm-card {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.zelo-confirm-title {
+  margin: 0 0 8px;
+  color: #0F172A;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.zelo-confirm-message {
+  margin: 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.zelo-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.zelo-confirm-btn {
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.zelo-confirm-btn:focus-visible {
+  outline: 2px solid #0F172A;
+  outline-offset: 2px;
+}
+
+.zelo-confirm-cancel {
+  background: #F3F4F6;
+  border-color: #E5E7EB;
+  color: #334155;
+}
+
+.zelo-confirm-cancel:hover {
+  background: #E5E7EB;
+}
+
+.zelo-confirm-primary {
+  background: #22C55E;
+  border-color: #22C55E;
+  color: #FFFFFF;
+}
+
+.zelo-confirm-primary:hover {
+  background: #16A34A;
+  border-color: #16A34A;
+}
+
+.zelo-confirm-primary.is-danger {
+  background: #EF4444;
+  border-color: #EF4444;
+}
+
+.zelo-confirm-primary.is-danger:hover {
+  background: #DC2626;
+  border-color: #DC2626;
+}
+
+body.zelo-modal-open {
+  overflow: hidden;
+}
+
+@media (max-width: 600px) {
+  .zelo-toast-root {
+    top: 16px;
+    right: 16px;
+    left: 16px;
+    width: auto;
+  }
+
+  .zelo-confirm-overlay {
+    padding: 16px;
+  }
+
+  .zelo-confirm-card {
+    padding: 20px;
+  }
+
+  .zelo-confirm-actions {
+    flex-direction: column-reverse;
+  }
+
+  .zelo-confirm-btn {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zelo-toast,
+  .zelo-confirm-overlay,
+  .zelo-confirm-card,
+  .zelo-confirm-btn {
+    transition: none;
+  }
+}

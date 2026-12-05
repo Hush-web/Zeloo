@@ -153,17 +153,39 @@ function setAuthMode(mode) {
 }
 
 async function handleAuth() {
-  if (!db) return alert("Configure Supabase keys in config.js first.");
+  if (!db) {
+    showToast("The app is not connected to its database. Please contact support.", "error");
+    return;
+  }
   const email = document.getElementById("authEmail").value.trim();
   const password = document.getElementById("authPass").value;
-  if (!email || password.length < 6) return alert("Enter a valid email and 6+ character password.");
+  if (!email || password.length < 6) {
+    showToast("Enter a valid email and 6+ character password.", "warning");
+    return;
+  }
 
-  const res = authMode === "signup"
-    ? await db.auth.signUp({ email, password })
-    : await db.auth.signInWithPassword({ email, password });
+  const btn = document.getElementById("authSubmitBtn");
+  btn.disabled = true;
+  btn.textContent = authMode === "signup" ? "Creating account..." : "Signing in...";
+  try {
+    const res = authMode === "signup"
+      ? await db.auth.signUp({ email, password })
+      : await db.auth.signInWithPassword({ email, password });
 
-  if (res.error) return alert(res.error.message);
-  await checkSession();
+    if (res.error) {
+      const fallback = authMode === "signup"
+        ? "Could not create your account. Please try again."
+        : "Could not sign in. Check your details and try again.";
+      showToast(friendlyError(res.error, fallback), "error");
+      return;
+    }
+    await checkSession();
+  } catch (err) {
+    showToast(friendlyError(err, "Could not sign you in. Please try again."), "error");
+  } finally {
+    btn.disabled = false;
+    setAuthMode(authMode);
+  }
 }
 
 async function signOut() {
@@ -241,14 +263,14 @@ async function checkSession() {
     pendingDelivery = null;
     const result = await postDeliveryVerification(pending.orderId, pending.code);
     if (result.status >= 200 && result.status < 300) {
-      alert("Signed in and delivery confirmed.");
+      showToast("Signed in and delivery confirmed.", "success");
       await loadMyOrders();
     } else if (result.status === 401) {
       pendingDelivery = pending;
-      alert("Your session is still expired. Please sign in again.");
+      showToast("Your session is still expired. Please sign in again.", "warning");
       await signOut();
     } else {
-      alert("Could not verify the saved delivery code: " + (result.data?.error || "Unknown error"));
+      showToast(friendlyError(result.data?.error, "Could not verify the saved delivery code."), "error");
       await loadMyOrders();
     }
   }
@@ -269,7 +291,7 @@ async function uploadImage(file, folder) {
   const path = `${currentUser.id}/${folder}-${Date.now()}.${ext}`;
   const { error } = await db.storage.from("zelo-images").upload(path, file, { upsert: true });
   if (error) {
-    alert("Image upload failed: " + error.message);
+    showToast(friendlyError(error, "Image upload failed. Please try a smaller image."), "error");
     return "";
   }
   const { data } = db.storage.from("zelo-images").getPublicUrl(path);
@@ -298,15 +320,21 @@ async function saveStore() {
     .map(input => Number(input.getAttribute("data-day")));
   const bannerFile = document.getElementById("sBannerFile").files[0];
 
-  if (!name || !handle) return alert("Store Name and @Handle are required.");
+  if (!name || !handle) {
+    showToast("Store Name and @Handle are required.", "warning");
+    return;
+  }
   if (!myVendor && (acctNum.length !== 10 || !acctName)) {
-    return alert("Enter a valid 10-digit bank account number and account name for payouts.");
+    showToast("Enter a valid 10-digit bank account number and account name for payouts.", "warning");
+    return;
   }
   if (myVendor && acctNum && acctNum.length !== 10) {
-    return alert("Enter a valid 10-digit bank account number for payouts.");
+    showToast("Enter a valid 10-digit bank account number for payouts.", "warning");
+    return;
   }
   if (workingDays.length === 0) {
-    return alert("Select at least one working day. Use the availability switch to close the store temporarily.");
+    showToast("Select at least one working day. Use the availability switch to close the store temporarily.", "warning");
+    return;
   }
   if (!handle.startsWith("@")) handle = "@" + handle;
   const slug = handle.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
@@ -315,6 +343,7 @@ async function saveStore() {
   btn.disabled = true;
   btn.textContent = "Saving...";
 
+  try {
   let bannerUrl = myVendor?.banner_url || "";
   if (bannerFile) bannerUrl = await uploadImage(bannerFile, "banner");
 
@@ -347,7 +376,7 @@ async function saveStore() {
       if (subRes.ok && subData.subaccountCode) {
         subaccountCode = subData.subaccountCode;
       } else if (subData.error) {
-        alert("Note: Store saved, but Paystack subaccount returned: " + subData.error);
+        showToast(friendlyError(subData.error, "Store saved, but the Paystack payout setup could not be completed. Please contact support."), "warning", 7000);
       }
     } catch (err) {
       console.warn("Subaccount worker call skipped/failed:", err);
@@ -408,26 +437,33 @@ async function saveStore() {
     ({ error } = await saveStoreRow(saveRow));
   }
 
-  btn.disabled = false;
-  btn.textContent = "Save Storefront & Payout";
-
-  if (error) return alert(error.message);
+  if (error) {
+    showToast(friendlyError(error, "Could not save your storefront. Please try again."), "error");
+    return;
+  }
   document.getElementById("sAcctNum").value = "";
 
   const saveWarnings = [];
   if (payoutNumberSkipped) {
-    saveWarnings.push("the full payout account number was not stored — run supabase/migrations/20261205_payout_tabs_vendor_accounts.sql, then save again");
+    saveWarnings.push("your full payout account number was not stored");
   }
   if (availabilitySkipped) {
-    saveWarnings.push("availability was not saved — run supabase/migrations/20261206_vendor_availability.sql, then save again");
+    saveWarnings.push("your availability settings were not saved");
   }
 
   if (saveWarnings.length) {
-    alert("Storefront saved, but " + saveWarnings.join("; ") + ".");
+    showToast("Storefront saved, but " + saveWarnings.join(" and ") + ". Please contact Zelo support to finish setup.", "warning", 7000);
   } else if (!myVendor) {
-    alert("Storefront submitted for Zelo review. It will appear to buyers after an admin approves it and your payout account is confirmed.");
+    showToast("Storefront submitted for Zelo review. It will appear to buyers after an admin approves it and your payout account is confirmed.", "success", 7000);
   } else {
-    alert(subaccountCode ? `Storefront saved! Subaccount: ${subaccountCode}` : "Storefront saved!");
+    showToast("Storefront saved.", "success");
+  }
+  } catch (err) {
+    showToast(friendlyError(err, "Could not save your storefront. Please try again."), "error");
+    return;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Save Storefront & Payout";
   }
   await checkSession();
   showTab("menu");
@@ -449,7 +485,10 @@ async function loadMyProducts() {
 }
 
 async function addProduct() {
-  if (!myVendor) return alert("Please set up your storefront in 'Store & Payout' first.");
+  if (!myVendor) {
+    showToast("Please set up your storefront in 'Store & Payout' first.", "warning");
+    return;
+  }
   const name = document.getElementById("pName").value.trim();
   const description = document.getElementById("pDesc").value.trim();
   const price = Number(document.getElementById("pPrice").value);
@@ -457,39 +496,65 @@ async function addProduct() {
   const file = document.getElementById("pFile").files[0];
   let imageUrl = document.getElementById("pUrl").value.trim();
 
-  if (!name || !price) return alert("Enter product name and price.");
+  if (!name || !price) {
+    showToast("Enter product name and price.", "warning");
+    return;
+  }
 
   const btn = document.getElementById("saveProdBtn");
   btn.disabled = true;
   btn.textContent = "Publishing...";
 
-  if (file) imageUrl = await uploadImage(file, "prod");
+  try {
+    if (file) imageUrl = await uploadImage(file, "prod");
 
-  const { error } = await db.from("products").insert({
-    vendor_id: myVendor.id,
-    name,
-    description,
-    price,
-    category,
-    image_url: imageUrl,
-    in_stock: true
-  });
+    const { error } = await db.from("products").insert({
+      vendor_id: myVendor.id,
+      name,
+      description,
+      price,
+      category,
+      image_url: imageUrl,
+      in_stock: true
+    });
 
-  btn.disabled = false;
-  btn.textContent = "Publish Product";
-
-  if (error) return alert(error.message);
-  document.getElementById("pName").value = "";
-  document.getElementById("pDesc").value = "";
-  document.getElementById("pPrice").value = "";
-  document.getElementById("pUrl").value = "";
-  await loadMyProducts();
-  alert("Product live on your storefront!");
+    if (error) {
+      showToast(friendlyError(error, "Could not publish this product. Please try again."), "error");
+      return;
+    }
+    document.getElementById("pName").value = "";
+    document.getElementById("pDesc").value = "";
+    document.getElementById("pPrice").value = "";
+    document.getElementById("pUrl").value = "";
+    await loadMyProducts();
+    showToast("Product live on your storefront.", "success");
+  } catch (err) {
+    showToast(friendlyError(err, "Could not publish this product. Please try again."), "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Publish Product";
+  }
 }
 
 async function deleteProduct(id) {
-  await db.from("products").delete().eq("id", id);
+  const product = myProducts.find(item => String(item.id) === String(id));
+  const confirmed = await showConfirm({
+    title: "Delete product?",
+    message: product
+      ? `Remove "${product.name}" from your storefront? This cannot be undone.`
+      : "Remove this product from your storefront? This cannot be undone.",
+    confirmText: "Delete",
+    danger: true
+  });
+  if (!confirmed) return;
+
+  const { error } = await db.from("products").delete().eq("id", id);
+  if (error) {
+    showToast(friendlyError(error, "Could not delete this product. Please try again."), "error");
+    return;
+  }
   await loadMyProducts();
+  showToast("Product deleted.", "success");
 }
 
 function renderVendorEarnings() {
@@ -557,7 +622,7 @@ async function loadMyOrders() {
 
   const pane = document.getElementById("paneOrders");
   if (error) {
-    pane.innerHTML = `<div class="card muted">Could not load orders: ${escapeHtml(error.message)}</div>`;
+    pane.innerHTML = `<div class="card muted">${escapeHtml(friendlyError(error, "Could not load orders right now. Please refresh and try again."))}</div>`;
     renderVendorEarnings();
     return;
   }
@@ -628,15 +693,17 @@ async function saveRider(orderId) {
   const cleanPhone = phone.replace(/[\s-]/g, "");
 
   if (!name && !phone) {
-    return alert("Enter the rider's name or phone number.");
+    showToast("Enter the rider's name or phone number.", "warning");
+    return;
   }
   if (phone && !/^\+?\d{7,15}$/.test(cleanPhone)) {
-    return alert("Enter a valid rider phone number.");
+    showToast("Enter a valid rider phone number.", "warning");
+    return;
   }
 
   const token = await getFreshAccessToken();
   if (!token) {
-    alert("Your session expired. Please sign in again.");
+    showToast("Your session expired. Please sign in again.", "warning");
     await signOut();
     return;
   }
@@ -653,8 +720,11 @@ async function saveRider(orderId) {
     })
     .eq("id", orderId);
 
-  if (error) return alert("Could not update rider info: " + error.message);
-  alert("Rider details updated for buyer tracking and settlement.");
+  if (error) {
+    showToast(friendlyError(error, "Could not update rider details. Please try again."), "error");
+    return;
+  }
+  showToast("Rider details updated for buyer tracking and settlement.", "success");
   await loadMyOrders();
 }
 
@@ -668,7 +738,7 @@ async function updateStatus(orderId, status) {
 
     const code = entered.trim();
     if (!/^\d{4,6}$/.test(code)) {
-      alert("Enter the buyer's 6-digit delivery code (older orders may use 4 digits).");
+      showToast("Enter the buyer's 6-digit delivery code (older orders may use 4 digits).", "warning");
       await loadMyOrders();
       return;
     }
@@ -678,13 +748,13 @@ async function updateStatus(orderId, status) {
     if (result.status === 401) {
       // Preserve the code across the re-login instead of dropping it.
       pendingDelivery = { orderId, code };
-      alert("Your session expired. Please sign in again. Your delivery code has been saved and will be retried automatically.");
+      showToast("Your session expired. Please sign in again. Your delivery code has been saved and will be retried automatically.", "warning", 7000);
       await signOut();
       return;
     }
 
     if (result.status < 200 || result.status >= 300) {
-      alert(result.data?.error || "Could not verify delivery code.");
+      showToast(friendlyError(result.data?.error, "Could not verify delivery code."), "error");
       await loadMyOrders();
       return;
     }
@@ -698,14 +768,14 @@ async function updateStatus(orderId, status) {
   // tab does not fail with an expired-token error.
   const token = await getFreshAccessToken();
   if (!token) {
-    alert("Your session expired. Please sign in again.");
+    showToast("Your session expired. Please sign in again.", "warning");
     await signOut();
     return;
   }
 
   const { error } = await db.from("orders").update({ dispatch_status: status }).eq("id", orderId);
   if (error) {
-    alert("Could not update order status: " + error.message);
+    showToast(friendlyError(error, "Could not update order status. Please try again."), "error");
   }
   await loadMyOrders();
 }
