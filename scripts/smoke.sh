@@ -78,6 +78,22 @@ else
   fi
 fi
 
+# --- Worker: public marketplace ---------------------------------------------
+bold "1b. Public marketplace endpoints"
+req GET "$WORKER_URL/api/vendors" "" "Origin: $ORIGIN"
+if [ "$HTTP_CODE" = "200" ] && body_has '^\['; then
+  ok "/api/vendors returns a JSON array"
+else
+  bad "public vendors failed (HTTP $HTTP_CODE)" "$(cat "$TMP/body")"
+fi
+
+req GET "$WORKER_URL/api/listings" "" "Origin: $ORIGIN"
+if [ "$HTTP_CODE" = "200" ] && body_has '^\['; then
+  ok "/api/listings returns a JSON array"
+else
+  bad "public listings failed (HTTP $HTTP_CODE)" "$(cat "$TMP/body")"
+fi
+
 # --- Worker: CORS -----------------------------------------------------------
 bold "2. CORS origin allow-listing"
 req GET "$WORKER_URL/api/health" "" "Origin: $ORIGIN"

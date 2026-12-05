@@ -72,6 +72,91 @@ const env = {
   PAYSTACK_SECRET_KEY: "sk_test_x"
 };
 
+// Public marketplace endpoints
+const publicVendor = { id: "v1", name: "Store", slug: "store", is_active: true };
+const publicProduct = { id: "p1", vendor_id: "v1", name: "Rice", price: 1000, in_stock: true };
+
+res = await call("/api/vendors", { env: {} });
+check("public vendors requires service role", res.status === 500, `status ${res.status}`);
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([publicVendor]);
+    if (s.includes("/rest/v1/products")) return json([publicProduct]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/vendors", { env });
+    body = await res.json();
+    check(
+      "public vendors endpoint returns active vendors",
+      res.status === 200 && Array.isArray(body) && body.length === 1 && body[0].id === "v1",
+      JSON.stringify(body)
+    );
+
+    res = await call("/api/listings", { env });
+    body = await res.json();
+    check(
+      "public listings endpoint returns products with vendor",
+      res.status === 200 && Array.isArray(body) && body.length === 1 && body[0].vendors?.id === "v1",
+      JSON.stringify(body)
+    );
+  }
+);
+
+// Authorized snapshots use the service role and normalize payout defaults.
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/auth/v1/user")) return json({ id: "admin-1", email: "admin@example.com" });
+    if (s.includes("/rest/v1/admin_users")) return json([{ user_id: "admin-1" }]);
+    if (s.includes("/rest/v1/orders")) return json([{ id: "o1", dispatch_status: "delivered" }]);
+    if (s.includes("/rest/v1/vendors")) return json([{ id: "v1", name: "Store" }]);
+    if (s.includes("/rest/v1/products")) return json([{ id: "p1", vendor_id: "v1", name: "Rice" }]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/admin/data", { headers: { Authorization: "Bearer test" }, env });
+    body = await res.json();
+    check(
+      "admin snapshot returns payout defaults",
+      res.status === 200 &&
+        body.orders?.[0]?.pending_payout === 0 &&
+        body.orders?.[0]?.paid_out === 0 &&
+        body.stores?.length === 1 &&
+        body.products?.length === 1,
+      JSON.stringify(body)
+    );
+  }
+);
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/auth/v1/user")) return json({ id: "vendor-1", email: "vendor@example.com" });
+    if (s.includes("/rest/v1/vendors")) return json([{ id: "v1", owner_id: "vendor-1", name: "Store" }]);
+    if (s.includes("/rest/v1/products")) return json([{ id: "p1", vendor_id: "v1", name: "Rice" }]);
+    if (s.includes("/rest/v1/orders")) {
+      return json([{ id: "o1", vendor_id: "v1", dispatch_status: "delivered", vendor_payable: 850, payout_status: "pending" }]);
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/vendor/data", { headers: { Authorization: "Bearer test" }, env });
+    body = await res.json();
+    check(
+      "vendor snapshot scopes data and returns payout defaults",
+      res.status === 200 &&
+        body.vendor?.id === "v1" &&
+        body.vendor?.pending_payout === 850 &&
+        body.vendor?.paid_out === 0 &&
+        body.orders?.length === 1,
+      JSON.stringify(body)
+    );
+  }
+);
+
 res = await call("/api/checkout", { method: "POST", body: "{bad", env });
 check("checkout bad JSON -> 502", res.status === 502, `status ${res.status}`);
 

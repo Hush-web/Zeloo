@@ -119,6 +119,7 @@ revoke select on public.vendors from anon, authenticated;
 
 grant select (
   id,
+  owner_id,
   name,
   handle,
   slug,

@@ -1,5 +1,7 @@
 const cfg = window.ZELO_CONFIG || {};
-const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+const sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+});
 
 const loginView = document.getElementById("loginView");
 const dashView = document.getElementById("dashView");
@@ -801,7 +803,6 @@ function renderVendorDetail() {
       ` : `<div class="table-empty">No listings for this vendor yet.</div>`}
     </div>
 
-    ${settlementSchemaReady ? "" : `<p class="notice">Settlement columns are unavailable. Run <code>supabase/migrations/20261204_manual_payouts.sql</code> for payout tracking.</p>`}
   `;
   card.classList.remove("hidden");
 }
@@ -1024,8 +1025,8 @@ function renderSettings() {
 }
 
 function renderPayouts() {
-  const vendorGroups = settlementSchemaReady ? buildVendorPayoutGroups() : [];
-  const riderGroups = settlementSchemaReady ? buildRiderPayoutGroups() : [];
+  const vendorGroups = buildVendorPayoutGroups();
+  const riderGroups = buildRiderPayoutGroups();
   const pendingVendor = vendorGroups.reduce((sum, group) => sum + group.total, 0);
   const pendingRider = riderGroups.reduce((sum, group) => sum + group.total, 0);
   const platformRevenue = allOrders.filter(isDelivered).reduce((sum, order) => sum + orderPlatformRevenue(order), 0);
@@ -1045,12 +1046,6 @@ function renderPayouts() {
         <span class="metric-row-label">Platform Commission</span>
       </div>
     `;
-  }
-
-  if (!settlementSchemaReady) {
-    vendorPayoutsList.innerHTML = `<div class="table-empty">Run <code>supabase/migrations/20261204_manual_payouts.sql</code> to enable vendor balances and payouts.</div>`;
-    riderPayoutsList.innerHTML = `<div class="table-empty">Run <code>supabase/migrations/20261204_manual_payouts.sql</code> to enable rider settlements.</div>`;
-    return;
   }
 
   if (!vendorGroups.length) {
@@ -1214,20 +1209,66 @@ async function copyReceipt(textId) {
 
 async function getFreshAccessToken(forceRefresh = false) {
   try {
-    let { data: { session } } = await sb.auth.getSession();
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session?.access_token) return "";
+
     const expiresSoon =
       session?.expires_at && session.expires_at * 1000 < Date.now() + 60_000;
 
-    if (forceRefresh || !session?.access_token || expiresSoon) {
-      const { data, error } = await sb.auth.refreshSession();
-      if (!error && data?.session) session = data.session;
-    }
+    if (!forceRefresh && !expiresSoon) return session.access_token;
 
-    return session?.access_token || "";
+    const { data, error } = await sb.auth.refreshSession();
+    if (!error && data?.session?.access_token) return data.session.access_token;
+
+    if (error) console.warn("Could not refresh admin session:", error.message || error);
+    return session.access_token;
   } catch (err) {
     console.warn("Could not refresh admin session:", err);
     return "";
   }
+}
+
+async function fetchAdminSnapshot() {
+  const workerUrl = String((window.ZELO_CONFIG || {}).WORKER_URL || "").replace(/\/$/, "");
+  if (!workerUrl) return null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await getFreshAccessToken(attempt > 0);
+    if (!token) return null;
+    try {
+      const res = await fetch(`${workerUrl}/api/admin/data`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+      });
+      if (res.status === 401 && attempt === 0) continue;
+      if (!res.ok) {
+        console.warn("Admin snapshot unavailable:", res.status);
+        return null;
+      }
+      const data = await res.json();
+      return Array.isArray(data?.orders) ? data : null;
+    } catch (err) {
+      console.warn("Admin snapshot request failed:", err);
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function showLoginScreen(message = "") {
+  document.getElementById("sessionBoot")?.classList.add("hidden");
+  loginMsg.textContent = message;
+  loginView.classList.remove("hidden");
+  dashView.classList.add("hidden");
+  sessionBar.classList.add("hidden");
+  closeSidebar();
+}
+
+function showDashboardScreen() {
+  document.getElementById("sessionBoot")?.classList.add("hidden");
+  loginView.classList.add("hidden");
+  dashView.classList.remove("hidden");
+  sessionBar.classList.remove("hidden");
 }
 
 async function postDeliveryVerification(orderId, code) {
@@ -1265,44 +1306,46 @@ async function postDeliveryVerification(orderId, code) {
 
 async function checkAdmin(user) {
   if (!user) {
-    loginView.classList.remove("hidden");
-    dashView.classList.add("hidden");
-    sessionBar.classList.add("hidden");
-    closeSidebar();
+    showLoginScreen();
     return;
   }
 
   const token = await getFreshAccessToken();
   if (!token) {
-    loginMsg.textContent = "Your session expired. Please sign in again.";
-    loginView.classList.remove("hidden");
-    dashView.classList.add("hidden");
-    sessionBar.classList.add("hidden");
-    closeSidebar();
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session?.user) {
+      showLoginScreen("Your session expired. Please sign in again.");
+      return;
+    }
+    console.warn("Admin session exists but the access token could not be refreshed yet");
+  }
+
+  let adminRes = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    adminRes = await sb
+      .from("admin_users")
+      .select("user_id")
+      .eq("user_id", user.id)
+      .maybeSingle();
+    if (!adminRes.error) break;
+    if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 300));
+  }
+
+  if (adminRes?.error) {
+    console.error("Admin access check failed:", adminRes.error);
+    showLoginScreen("Could not verify admin access right now. Please refresh and try again.");
     return;
   }
 
-  const { data, error } = await sb
-    .from("admin_users")
-    .select("user_id")
-    .eq("user_id", user.id)
-    .maybeSingle();
-
-  if (error || !data) {
+  if (!adminRes?.data) {
     await sb.auth.signOut();
-    loginMsg.textContent = "This account is not listed in admin_users.";
-    loginView.classList.remove("hidden");
-    dashView.classList.add("hidden");
-    sessionBar.classList.add("hidden");
-    closeSidebar();
+    showLoginScreen("This account is not listed in admin_users.");
     return;
   }
 
   adminEmail.textContent = user.email || "";
   loginMsg.textContent = "";
-  sessionBar.classList.remove("hidden");
-  loginView.classList.add("hidden");
-  dashView.classList.remove("hidden");
+  showDashboardScreen();
   await loadAll();
 
   if (pendingVerify) {
@@ -1350,6 +1393,23 @@ async function fetchAdminStores() {
 }
 
 async function loadAll() {
+  const snapshot = await fetchAdminSnapshot();
+  if (snapshot) {
+    allOrders = snapshot.orders || [];
+    allStores = snapshot.stores || [];
+    allProducts = snapshot.products || [];
+    settlementSchemaReady = snapshot.settlementReady !== false;
+    renderDashboard();
+    renderOrders();
+    renderRiders();
+    renderCustomers();
+    renderSettings();
+    renderStores();
+    renderPayouts();
+    if (selectedVendorId) renderVendorDetail();
+    return;
+  }
+
   const [ordersRes, storesRes, productsRes] = await Promise.all([
     fetchAdminOrders(),
     fetchAdminStores(),
@@ -1689,12 +1749,20 @@ document.getElementById("copyRiderReceipt").addEventListener("click", () => copy
 
 showView("dashboard");
 
-(async () => {
-  const token = await getFreshAccessToken();
-  if (!token) {
-    await checkAdmin(null);
-    return;
+sb.auth.onAuthStateChange((event, session) => {
+  if (event === "SIGNED_OUT") {
+    showLoginScreen();
+  } else if (event === "TOKEN_REFRESHED" && session?.user) {
+    adminEmail.textContent = session.user.email || "";
   }
-  const { data: { session } } = await sb.auth.getSession();
-  await checkAdmin(session?.user || null);
+});
+
+(async () => {
+  try {
+    const { data: { session } } = await sb.auth.getSession();
+    await checkAdmin(session?.user || null);
+  } catch (err) {
+    console.error("Could not restore admin session:", err);
+    showLoginScreen("Could not restore your session. Please sign in again.");
+  }
 })();

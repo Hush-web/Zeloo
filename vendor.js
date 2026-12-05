@@ -97,7 +97,9 @@ function dispatchStatusOptions(currentStatus) {
 
 const cfg = window.ZELO_CONFIG || {};
 const db = (cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID"))
-  ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY)
+  ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+    })
   : null;
 
 let authMode = "signup";
@@ -111,22 +113,62 @@ let vendorSettlementReady = true;
 async function getFreshAccessToken(forceRefresh = false) {
   try {
     const { data: { session } } = await db.auth.getSession();
+    if (!session?.access_token) return "";
+
     const expiresSoon =
       session?.expires_at && session.expires_at * 1000 < Date.now() + 60_000;
 
-    if (!forceRefresh && session?.access_token && !expiresSoon) {
-      return session.access_token;
-    }
+    if (!forceRefresh && !expiresSoon) return session.access_token;
 
     const { data, error } = await db.auth.refreshSession();
     if (!error && data?.session?.access_token) return data.session.access_token;
 
-    if (forceRefresh || expiresSoon || !session?.access_token) return "";
+    if (error) console.warn("Could not refresh vendor session:", error.message || error);
     return session.access_token;
   } catch (err) {
     console.warn("Could not refresh vendor session:", err);
     return "";
   }
+}
+
+async function fetchVendorSnapshot() {
+  const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
+  if (!workerUrl) return null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await getFreshAccessToken(attempt > 0);
+    if (!token) return null;
+    try {
+      const res = await fetch(`${workerUrl}/api/vendor/data`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
+      });
+      if (res.status === 401 && attempt === 0) continue;
+      if (!res.ok) {
+        console.warn("Vendor snapshot unavailable:", res.status);
+        return null;
+      }
+      return await res.json();
+    } catch (err) {
+      console.warn("Vendor snapshot request failed:", err);
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function showAuthScreen() {
+  document.getElementById("sessionBoot").style.display = "none";
+  document.getElementById("authSection").style.display = "block";
+  document.getElementById("studioSection").style.display = "none";
+  document.getElementById("logoutBtn").style.display = "none";
+}
+
+function showStudioScreen() {
+  document.getElementById("sessionBoot").style.display = "none";
+  document.getElementById("authSection").style.display = "none";
+  document.getElementById("studioSection").style.display = "block";
+  document.getElementById("logoutBtn").style.display = "inline-block";
 }
 
 async function postDeliveryVerification(orderId, code) {
@@ -209,42 +251,51 @@ async function signOut() {
   await db.auth.signOut();
   currentUser = null;
   myVendor = null;
-  document.getElementById("authSection").style.display = "block";
-  document.getElementById("studioSection").style.display = "none";
-  document.getElementById("logoutBtn").style.display = "none";
+  myProducts = [];
+  myOrders = [];
+  showAuthScreen();
 }
 
 async function checkSession() {
-  if (!db) return;
-
-  const token = await getFreshAccessToken();
-  if (!token) {
-    await signOut();
+  if (!db) {
+    showAuthScreen();
     return;
   }
 
   const { data: { session } } = await db.auth.getSession();
   if (!session?.user) {
-    await signOut();
+    showAuthScreen();
     return;
   }
 
-  currentUser = session.user;
-  document.getElementById("authSection").style.display = "none";
-  document.getElementById("studioSection").style.display = "block";
-  document.getElementById("logoutBtn").style.display = "inline-block";
+  const token = await getFreshAccessToken();
+  if (!token) {
+    console.warn("Vendor session exists but the access token could not be refreshed yet");
+  }
 
+  currentUser = session.user;
+  showStudioScreen();
+
+  const snapshot = await fetchVendorSnapshot();
   let vData = null;
   let vError = null;
-  ({ data: vData, error: vError } = await db.rpc("zelo_get_my_vendor"));
-  if (vError && /function|schema cache|does not exist|could not find/i.test(vError.message || "")) {
-    ({ data: vData, error: vError } = await db.from("vendors").select("*").eq("owner_id", currentUser.id).maybeSingle());
+
+  if (snapshot) {
+    myVendor = snapshot.vendor || null;
+    myProducts = Array.isArray(snapshot.products) ? snapshot.products : [];
+    myOrders = Array.isArray(snapshot.orders) ? snapshot.orders : [];
+    vendorSettlementReady = snapshot.settlementReady !== false;
+  } else {
+    ({ data: vData, error: vError } = await db.rpc("zelo_get_my_vendor"));
+    if (vError && /function|schema cache|does not exist|could not find/i.test(vError.message || "")) {
+      ({ data: vData, error: vError } = await db.from("vendors").select("*").eq("owner_id", currentUser.id).maybeSingle());
+    }
+    if (vError) {
+      console.error("Could not load vendor profile:", vError);
+      showToast(friendlyError(vError, "Could not load your storefront. Please refresh and try again."), "error");
+    }
+    myVendor = Array.isArray(vData) ? vData[0] : vData;
   }
-  if (vError) {
-    console.error("Could not load vendor profile:", vError);
-    showToast(friendlyError(vError, "Could not load your storefront. Please refresh and try again."), "error");
-  }
-  myVendor = Array.isArray(vData) ? vData[0] : vData;
 
   if (!myVendor) {
     showTab("store");
@@ -280,7 +331,14 @@ async function checkSession() {
     input.checked = workingDays.includes(Number(input.getAttribute("data-day")));
   });
 
-  await Promise.all([loadMyProducts(), loadMyOrders()]);
+  if (snapshot) {
+    document.getElementById("vOrderCount").textContent = myOrders.length;
+    renderMyProducts();
+    renderVendorEarnings();
+    renderMyOrders();
+  } else {
+    await Promise.all([loadMyProducts(), loadMyOrders()]);
+  }
 
   // If the vendor had to sign back in after a 401, retry the code they
   // already entered instead of asking them to type it again.
@@ -294,7 +352,6 @@ async function checkSession() {
     } else if (result.status === 401) {
       pendingDelivery = pending;
       showToast("Your session is still expired. Please sign in again.", "warning");
-      await signOut();
     } else {
       showToast(friendlyError(result.data?.error, "Could not verify the saved delivery code."), "error");
       await loadMyOrders();
@@ -383,13 +440,13 @@ async function saveStore() {
       (myVendor?.payout_bank && bankLabel && bankLabel !== myVendor.payout_bank);
     if (workerUrl && !workerUrl.includes("YOUR_SUBDOMAIN") && acctNum.length === 10 && acctName && (!subaccountCode || bankChanged)) {
     try {
-        const { data: sessData } = await db.auth.getSession();
-        const accessToken = sessData?.session?.access_token || "";
+        const accessToken = await getFreshAccessToken();
+        if (!accessToken) throw new Error("Your session expired. Please sign in again.");
         const subRes = await fetch(`${workerUrl}/api/create-subaccount`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...(accessToken ? { "Authorization": `Bearer ${accessToken}` } : {})
+            Authorization: `Bearer ${accessToken}`
           },
           body: JSON.stringify({
             businessName: acctName || name,
@@ -495,10 +552,7 @@ async function saveStore() {
   showTab("menu");
 }
 
-async function loadMyProducts() {
-  if (!myVendor) return;
-  const { data } = await db.from("products").select("*").eq("vendor_id", myVendor.id).order("created_at", { ascending: false });
-  myProducts = data || [];
+function renderMyProducts() {
   document.getElementById("myProductsList").innerHTML = myProducts.map(p => `
     <div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;">
       <div>
@@ -508,6 +562,13 @@ async function loadMyProducts() {
       <button class="del-btn" data-action="delete-product" data-product-id="${escapeHtml(p.id)}">Delete</button>
     </div>
   `).join("");
+}
+
+async function loadMyProducts() {
+  if (!myVendor) return;
+  const { data } = await db.from("products").select("*").eq("vendor_id", myVendor.id).order("created_at", { ascending: false });
+  myProducts = data || [];
+  renderMyProducts();
 }
 
 async function addProduct() {
@@ -589,10 +650,18 @@ function renderVendorEarnings() {
 
   const delivered = myOrders.filter(o => (o.dispatch_status || "") === "delivered");
   const totalEarned = delivered.reduce((sum, order) => sum + orderVendorPayable(order), 0);
-  const pendingPayout = delivered
-    .filter(order => (order.payout_status || "pending") !== "paid")
-    .reduce((sum, order) => sum + orderVendorPayable(order), 0);
-  const paidOut = Math.max(0, totalEarned - pendingPayout);
+  const pendingFromVendor = Number(myVendor.pending_payout);
+  const paidFromVendor = Number(myVendor.paid_out);
+  const pendingPayout = Number.isFinite(pendingFromVendor)
+    ? pendingFromVendor
+    : (vendorSettlementReady
+        ? delivered
+            .filter(order => (order.payout_status || "pending") !== "paid")
+            .reduce((sum, order) => sum + orderVendorPayable(order), 0)
+        : 0);
+  const paidOut = Number.isFinite(paidFromVendor)
+    ? paidFromVendor
+    : (vendorSettlementReady ? Math.max(0, totalEarned - pendingPayout) : 0);
   const openNow = isVendorOpenNow(myVendor);
   const statusText = myVendor.is_active === false
     ? "Pending review"
@@ -618,47 +687,17 @@ function renderVendorEarnings() {
         <div class="muted">${myOrders.length} order${myOrders.length === 1 ? "" : "s"} total · ${delivered.length} delivered</div>
         <div class="muted" style="text-align:right;">₦${paidOut.toLocaleString()} paid out</div>
       </div>
-      ${vendorSettlementReady ? "" : `<p class="muted" style="margin-top:10px;">Run <code>supabase/migrations/20261204_manual_payouts.sql</code> to enable payout status tracking.</p>`}
     </div>
   `;
 }
 
-async function loadMyOrders() {
-  if (!myVendor) return;
-  const baseColumns = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
-  const settlementColumns = "vendor_commission,vendor_payable,payout_status,payout_date";
-  let { data, error } = await db
-    .from("orders")
-    .select(`${baseColumns},rider_name,rider_phone,${settlementColumns}`)
-    .eq("vendor_id", myVendor.id)
-    .order("created_at", { ascending: false });
-
-  vendorSettlementReady = !error;
-
-  // Keep the orders tab usable before the manual-payout migration is applied.
-  if (error) {
-    const fallback = await db
-      .from("orders")
-      .select(`${baseColumns},rider_name,rider_phone`)
-      .eq("vendor_id", myVendor.id)
-      .order("created_at", { ascending: false });
-    data = fallback.data;
-    error = fallback.error;
-  }
-
+function renderMyOrders() {
   const pane = document.getElementById("paneOrders");
-  if (error) {
-    pane.innerHTML = `<div class="card muted">${escapeHtml(friendlyError(error, "Could not load orders right now. Please refresh and try again."))}</div>`;
-    renderVendorEarnings();
-    return;
-  }
-
-  myOrders = data || [];
   document.getElementById("vOrderCount").textContent = myOrders.length;
   renderVendorEarnings();
 
   if (myOrders.length === 0) {
-    pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${escapeHtml(myVendor.name)} yet.</div>`;
+    pane.innerHTML = `<div class="card muted" style="text-align:center;">No customer orders for ${escapeHtml(myVendor?.name || "your store")} yet.</div>`;
     return;
   }
 
@@ -707,6 +746,40 @@ async function loadMyOrders() {
     </div>
     `;
     }).join("");
+}
+
+async function loadMyOrders() {
+  if (!myVendor) return;
+  const baseColumns = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
+  const settlementColumns = "vendor_commission,vendor_payable,payout_status,payout_date";
+  let { data, error } = await db
+    .from("orders")
+    .select(`${baseColumns},rider_name,rider_phone,${settlementColumns}`)
+    .eq("vendor_id", myVendor.id)
+    .order("created_at", { ascending: false });
+
+  vendorSettlementReady = !error;
+
+  // Keep the orders tab usable before the manual-payout migration is applied.
+  if (error) {
+    const fallback = await db
+      .from("orders")
+      .select(baseColumns)
+      .eq("vendor_id", myVendor.id)
+      .order("created_at", { ascending: false });
+    data = fallback.data;
+    error = fallback.error;
+  }
+
+  if (error) {
+    const pane = document.getElementById("paneOrders");
+    pane.innerHTML = `<div class="card muted">${escapeHtml(friendlyError(error, "Could not load orders right now. Please refresh and try again."))}</div>`;
+    renderVendorEarnings();
+    return;
+  }
+
+  myOrders = data || [];
+  renderMyOrders();
 }
 
 async function saveRider(orderId) {
@@ -846,4 +919,19 @@ document.getElementById("tStore").addEventListener("click", () => showTab("store
 document.getElementById("saveProdBtn").addEventListener("click", addProduct);
 document.getElementById("saveStoreBtn").addEventListener("click", saveStore);
 
-checkSession();
+if (db) {
+  db.auth.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT") {
+      currentUser = null;
+      myVendor = null;
+      myProducts = [];
+      myOrders = [];
+      showAuthScreen();
+    } else if (event === "TOKEN_REFRESHED" && session?.user) {
+      currentUser = session.user;
+    }
+  });
+  checkSession();
+} else {
+  showAuthScreen();
+}

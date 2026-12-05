@@ -15,6 +15,13 @@ const TIER_LABELS = {
 };
 const DELIVERY_CODE_HASH_RE = /^[0-9a-f]{64}$/;
 
+const PUBLIC_VENDOR_COLUMNS = "id,name,handle,slug,bio,zone,prep_time,delivery_fee,banner_url,rating,promo,is_active,is_accepting_orders,opening_time,closing_time,working_days,created_at";
+const PUBLIC_PRODUCT_COLUMNS = "id,vendor_id,name,description,price,category,image_url,in_stock,created_at";
+const ADMIN_ORDER_BASE_COLUMNS = "id,vendor_id,order_code,dispatch_status,items,delivery_zone,courier_name,subtotal,total_amount,delivery_fee,buyer_name,buyer_phone,delivery_address,delivery_note,rider_info,pii_redacted,delivery_code_verified,created_at";
+const ADMIN_ORDER_SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone,rider_payout_status,rider_payout_date";
+const VENDOR_ORDER_BASE_COLUMNS = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
+const VENDOR_ORDER_SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone";
+
 function getVendorFeeRate(category) {
   const c = String(category || "").trim().toLowerCase();
   if (c === "food" || c.includes("food") || c.includes("meal") || c.includes("shawarma") || c.includes("restaurant")) {
@@ -92,6 +99,105 @@ function keyHeaders(key) {
     apikey: key,
     Authorization: `Bearer ${key}`,
     "Content-Type": "application/json"
+  };
+}
+
+function normalizeOrderPayout(order) {
+  const payoutStatus = order?.payout_status || "pending";
+  const riderPayoutStatus = order?.rider_payout_status || "pending";
+  const payable = Number(order?.vendor_payable ?? 0);
+  const pending = Number(order?.pending_payout ?? (payoutStatus === "paid" ? 0 : payable));
+  const paid = Number(order?.paid_out ?? (payoutStatus === "paid" ? payable : 0));
+  return {
+    ...order,
+    payout_status: payoutStatus,
+    rider_payout_status: riderPayoutStatus,
+    vendor_payable: Number.isFinite(payable) ? payable : 0,
+    pending_payout: Number.isFinite(pending) ? pending : 0,
+    paid_out: Number.isFinite(paid) ? paid : 0
+  };
+}
+
+async function fetchPublicVendors(env) {
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/vendors?select=${PUBLIC_VENDOR_COLUMNS}&is_active=eq.true&order=created_at.desc`,
+    { headers: serviceHeaders(env) }
+  );
+  if (!res.ok) {
+    console.warn("public vendors query failed:", res.status);
+    return null;
+  }
+  const rows = await res.json().catch(() => null);
+  return Array.isArray(rows) ? rows : null;
+}
+
+async function fetchPublicListings(env) {
+  const [vendors, productsRes] = await Promise.all([
+    fetchPublicVendors(env),
+    fetch(
+      `${env.SUPABASE_URL}/rest/v1/products?select=${PUBLIC_PRODUCT_COLUMNS}&in_stock=eq.true&order=created_at.desc`,
+      { headers: serviceHeaders(env) }
+    )
+  ]);
+
+  if (!vendors || !productsRes.ok) {
+    console.warn("public listings query failed:", productsRes.status);
+    return null;
+  }
+
+  const products = await productsRes.json().catch(() => null);
+  if (!Array.isArray(products)) return null;
+
+  const vendorById = Object.fromEntries(vendors.map(vendor => [String(vendor.id), vendor]));
+  return products
+    .filter(product => product.in_stock !== false && vendorById[String(product.vendor_id)])
+    .map(product => ({ ...product, vendors: vendorById[String(product.vendor_id)] }));
+}
+
+async function fetchAdminOrdersSnapshot(env) {
+  const basePath = `${env.SUPABASE_URL}/rest/v1/orders?select=${ADMIN_ORDER_BASE_COLUMNS}&order=created_at.desc`;
+  let res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/orders?select=${ADMIN_ORDER_BASE_COLUMNS},${ADMIN_ORDER_SETTLEMENT_COLUMNS}&order=created_at.desc`,
+    { headers: serviceHeaders(env) }
+  );
+  let settlementReady = true;
+
+  if (!res.ok) {
+    console.warn("admin settlement columns unavailable, using base order columns:", res.status);
+    settlementReady = false;
+    res = await fetch(basePath, { headers: serviceHeaders(env) });
+  }
+  if (!res.ok) return { orders: null, settlementReady };
+
+  const rows = await res.json().catch(() => null);
+  return {
+    orders: Array.isArray(rows) ? rows.map(normalizeOrderPayout) : null,
+    settlementReady
+  };
+}
+
+async function fetchVendorOrdersSnapshot(env, vendorId) {
+  const filter = `vendor_id=eq.${encodeURIComponent(vendorId)}&order=created_at.desc`;
+  let res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/orders?select=${VENDOR_ORDER_BASE_COLUMNS},${VENDOR_ORDER_SETTLEMENT_COLUMNS}&${filter}`,
+    { headers: serviceHeaders(env) }
+  );
+  let settlementReady = true;
+
+  if (!res.ok) {
+    console.warn("vendor settlement columns unavailable, using base order columns:", res.status);
+    settlementReady = false;
+    res = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/orders?select=${VENDOR_ORDER_BASE_COLUMNS}&${filter}`,
+      { headers: serviceHeaders(env) }
+    );
+  }
+  if (!res.ok) return { orders: null, settlementReady };
+
+  const rows = await res.json().catch(() => null);
+  return {
+    orders: Array.isArray(rows) ? rows.map(normalizeOrderPayout) : null,
+    settlementReady
   };
 }
 
@@ -458,6 +564,149 @@ export default {
 
     if (url.pathname === "/api/health" && request.method === "GET") {
       return jsonResponse(request, { status: "ok" });
+    }
+
+    // Public marketplace data. These use the service role so browser clients do
+    // not depend on table-level grants or RLS policy column access.
+    if (url.pathname === "/api/vendors" && request.method === "GET") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Marketplace service misconfigured" }, 500);
+      }
+      try {
+        const vendors = await fetchPublicVendors(env);
+        if (!vendors) return jsonResponse(request, { error: "Could not load stores" }, 502);
+        return jsonResponse(request, vendors);
+      } catch (err) {
+        console.error("public vendors error:", err);
+        return jsonResponse(request, { error: "Could not load stores" }, 502);
+      }
+    }
+
+    if ((url.pathname === "/api/listings" || url.pathname === "/api/menu") && request.method === "GET") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Marketplace service misconfigured" }, 500);
+      }
+      try {
+        const listings = await fetchPublicListings(env);
+        if (!listings) return jsonResponse(request, { error: "Could not load listings" }, 502);
+        return jsonResponse(request, listings);
+      } catch (err) {
+        console.error("public listings error:", err);
+        return jsonResponse(request, { error: "Could not load listings" }, 502);
+      }
+    }
+
+    // Authorized admin snapshot. The Worker validates admin_users membership,
+    // then uses the service role so payout columns are never read directly by
+    // the browser under the anon/authenticated role.
+    if (url.pathname === "/api/admin/data" && request.method === "GET") {
+      const auth = await requireAuthUser(request, env);
+      if (!auth.ok) return jsonResponse(request, { error: auth.error }, auth.status);
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Admin service misconfigured" }, 500);
+      }
+      if (!(await isAdminUser(env, auth.user))) {
+        return jsonResponse(request, { error: "You do not have permission to do that." }, 403);
+      }
+
+      try {
+        const [ordersSnapshot, storesRes, productsRes] = await Promise.all([
+          fetchAdminOrdersSnapshot(env),
+          fetch(`${env.SUPABASE_URL}/rest/v1/vendors?select=*&order=created_at.desc`, {
+            headers: serviceHeaders(env)
+          }),
+          fetch(`${env.SUPABASE_URL}/rest/v1/products?select=id,vendor_id,name,in_stock,created_at`, {
+            headers: serviceHeaders(env)
+          })
+        ]);
+
+        if (!ordersSnapshot.orders || !storesRes.ok || !productsRes.ok) {
+          console.warn("admin snapshot query failed", {
+            orders: Boolean(ordersSnapshot.orders),
+            stores: storesRes.status,
+            products: productsRes.status
+          });
+          return jsonResponse(request, { error: "Could not load admin data" }, 502);
+        }
+
+        const [stores, products] = await Promise.all([storesRes.json(), productsRes.json()]);
+        return jsonResponse(request, {
+          orders: ordersSnapshot.orders,
+          stores: Array.isArray(stores) ? stores : [],
+          products: Array.isArray(products) ? products : [],
+          settlementReady: ordersSnapshot.settlementReady
+        });
+      } catch (err) {
+        console.error("admin snapshot error:", err);
+        return jsonResponse(request, { error: "Could not load admin data" }, 502);
+      }
+    }
+
+    // Authorized vendor snapshot. Ownership is enforced by filtering on the
+    // authenticated user's id before any vendor/order/product row is returned.
+    if (url.pathname === "/api/vendor/data" && request.method === "GET") {
+      const auth = await requireAuthUser(request, env);
+      if (!auth.ok) return jsonResponse(request, { error: auth.error }, auth.status);
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Vendor service misconfigured" }, 500);
+      }
+
+      try {
+        const vendorRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/vendors?owner_id=eq.${encodeURIComponent(auth.user.id)}&select=*&limit=1`,
+          { headers: serviceHeaders(env) }
+        );
+        if (!vendorRes.ok) {
+          console.warn("vendor snapshot vendor query failed:", vendorRes.status);
+          return jsonResponse(request, { error: "Could not load vendor data" }, 502);
+        }
+
+        const vendorRows = await vendorRes.json().catch(() => []);
+        const vendor = Array.isArray(vendorRows) ? vendorRows[0] : null;
+        if (!vendor) {
+          return jsonResponse(request, { vendor: null, products: [], orders: [], settlementReady: true });
+        }
+
+        const [productsRes, ordersSnapshot] = await Promise.all([
+          fetch(
+            `${env.SUPABASE_URL}/rest/v1/products?select=${PUBLIC_PRODUCT_COLUMNS}&vendor_id=eq.${encodeURIComponent(vendor.id)}&order=created_at.desc`,
+            { headers: serviceHeaders(env) }
+          ),
+          fetchVendorOrdersSnapshot(env, vendor.id)
+        ]);
+
+        if (!productsRes.ok || !ordersSnapshot.orders) {
+          console.warn("vendor snapshot query failed", {
+            products: productsRes.status,
+            orders: Boolean(ordersSnapshot.orders)
+          });
+          return jsonResponse(request, { error: "Could not load vendor data" }, 502);
+        }
+
+        const products = await productsRes.json().catch(() => []);
+        const orders = ordersSnapshot.orders;
+        const delivered = orders.filter(order => order.dispatch_status === "delivered");
+        const pendingPayout = delivered
+          .filter(order => order.payout_status !== "paid")
+          .reduce((sum, order) => sum + Number(order.vendor_payable || 0), 0);
+        const paidOut = delivered
+          .filter(order => order.payout_status === "paid")
+          .reduce((sum, order) => sum + Number(order.vendor_payable || 0), 0);
+
+        return jsonResponse(request, {
+          vendor: {
+            ...vendor,
+            pending_payout: Number.isFinite(pendingPayout) ? pendingPayout : 0,
+            paid_out: Number.isFinite(paidOut) ? paidOut : 0
+          },
+          products: Array.isArray(products) ? products : [],
+          orders,
+          settlementReady: ordersSnapshot.settlementReady
+        });
+      } catch (err) {
+        console.error("vendor snapshot error:", err);
+        return jsonResponse(request, { error: "Could not load vendor data" }, 502);
+      }
     }
 
     // 1. Verify Paystack Payment Reference (Authenticated)
@@ -878,12 +1127,12 @@ export default {
             }
           );
           if (!settlementRes.ok) {
-            console.error("order settlement patch failed:", settlementRes.status);
+            console.warn("order settlement columns unavailable; using payout defaults:", settlementRes.status);
           }
         } catch (settlementErr) {
           // Never fail a paid checkout because the optional settlement write
           // failed; the migration trigger and admin derivation are fallbacks.
-          console.error("order settlement patch error:", settlementErr);
+          console.warn("order settlement patch skipped:", settlementErr);
         }
 
         return jsonResponse(request, {

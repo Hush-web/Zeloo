@@ -1,6 +1,8 @@
 const cfg = window.ZELO_CONFIG || {};
 const db = (cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID"))
-  ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY)
+  ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
+    })
   : null;
 
 const zones = ["Ado Ekiti • Campus", "Ado Ekiti • Okesa", "Ado Ekiti • Fajuyi", "Ado Ekiti • Ajilosun", "Ado Ekiti • Old Garage", "Ado Ekiti • Odo-Ado", "Ado Ekiti • Adebayo", "Ado Ekiti • Basiri", "Ado Ekiti • GRA", "Ado Ekiti • Housing Estate", "Ado Ekiti • Oke-Ila", "Ado Ekiti • Dallimore", "Ado Ekiti • Nova Road", "Ado Ekiti • Ajebamidele", "Ado Ekiti • Ureje", "Ado Ekiti • Poly Road", "Ado Ekiti • Omisanjana", "Ado Ekiti • Ilokun", "Iworoko", "Ado Ekiti • EKSU Axis", "Ado Ekiti • Awedele", "Ado Ekiti • Ikere Road", "Ado Ekiti • ABUAD Axis"];
@@ -117,11 +119,27 @@ function bindControls() {
   byId("paystackBtn")?.addEventListener("click", triggerPaystack);
 }
 
-async function loadMarketplace() {
-  if (!db) {
-    document.getElementById("vendorCarousel").innerHTML = `<div class="empty-state">Add your Supabase URL &amp; Key in <code>config.js</code> to load live stores.</div>`;
-    return;
+async function fetchMarketplaceData() {
+  const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
+  if (workerUrl) {
+    try {
+      const [vRes, lRes] = await Promise.all([
+        fetch(`${workerUrl}/api/vendors`, { headers: { Accept: "application/json" } }),
+        fetch(`${workerUrl}/api/listings`, { headers: { Accept: "application/json" } })
+      ]);
+      if (vRes.ok && lRes.ok) {
+        const [vendorRows, listingRows] = await Promise.all([vRes.json(), lRes.json()]);
+        if (Array.isArray(vendorRows) && Array.isArray(listingRows)) {
+          return { vendors: vendorRows, listings: listingRows };
+        }
+      }
+      console.warn("Worker marketplace unavailable, falling back to Supabase:", vRes.status, lRes.status);
+    } catch (err) {
+      console.warn("Worker marketplace request failed, falling back to Supabase:", err);
+    }
   }
+
+  if (!db) return { vendors: [], listings: [] };
 
   const [vRes, pRes] = await Promise.all([
     db.from("vendors")
@@ -130,12 +148,31 @@ async function loadMarketplace() {
     db.from("products").select("*").order("created_at", { ascending: false })
   ]);
 
-  vendors = (vRes.data || []).filter(v => v.is_active === true);
-  const vendorMap = Object.fromEntries(vendors.map(v => [v.id, v]));
+  if (vRes.error) console.warn("Vendor marketplace query failed:", vRes.error);
+  if (pRes.error) console.warn("Listing marketplace query failed:", pRes.error);
 
-  products = (pRes.data || [])
-    .filter(p => p.in_stock !== false && vendorMap[p.vendor_id])
-    .map(p => ({ ...p, vendors: vendorMap[p.vendor_id] }));
+  const vendorRows = vRes.data || [];
+  const vendorMap = Object.fromEntries(vendorRows.map(v => [v.id, v]));
+  return {
+    vendors: vendorRows,
+    listings: (pRes.data || []).map(p => ({ ...p, vendors: vendorMap[p.vendor_id] }))
+  };
+}
+
+async function loadMarketplace() {
+  if (!db && !(cfg.WORKER_URL || "").trim()) {
+    document.getElementById("vendorCarousel").innerHTML = `<div class="empty-state">Add your Supabase URL &amp; Key in <code>config.js</code> to load live stores.</div>`;
+    return;
+  }
+
+  const data = await fetchMarketplaceData();
+  vendors = (data.vendors || []).filter(v => v.is_active === true);
+  const vendorMap = Object.fromEntries(vendors.map(v => [String(v.id), v]));
+
+  products = (data.listings || [])
+    .filter(p => p.in_stock !== false)
+    .map(p => ({ ...p, vendors: p.vendors || vendorMap[String(p.vendor_id)] }))
+    .filter(p => p.vendors && vendorMap[String(p.vendors.id)]);
 
   renderVendors();
   renderFeed();
