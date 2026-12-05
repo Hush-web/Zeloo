@@ -111,6 +111,7 @@
     .form-lbl { display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin: 10px 0 4px; }
     .field { width: 100%; border: 1px solid var(--border); background: var(--bg); border-radius: 12px; padding: 11px 13px; font-size: 14px; outline: none; color: var(--navy); }
     .field:focus { border-color: var(--navy); background: #fff; }
+    .field-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; color: var(--muted); font-size: 11px; }
     .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .summary-box { background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 12px; margin: 14px 0; font-size: 13px; }
     .sum-line { display: flex; justify-content: space-between; margin-bottom: 5px; color: var(--muted); }
@@ -292,6 +293,13 @@
 
       <label class="form-lbl">Rider Note (Optional)</label>
       <input type="text" id="noteField" class="field" placeholder="e.g. Call when at the main gate">
+
+      <label class="form-lbl" for="sellerNoteField">Note to Seller (Optional)</label>
+      <textarea id="sellerNoteField" class="field" rows="2" maxlength="200" placeholder="Add preparation, packaging, or handling instructions"></textarea>
+      <div class="field-meta">
+        <span>Shared with the seller</span>
+        <span id="sellerNoteCount">0/200</span>
+      </div>
 
       <div class="summary-box">
         <div class="sum-line"><span>Items Subtotal</span><span>₦<span id="subTotal">0</span></span></div>

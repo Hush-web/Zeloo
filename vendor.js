@@ -728,6 +728,11 @@ function renderMyOrders() {
       <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
         ${contactBlock}
       </div>
+      ${o.seller_note ? `
+        <div style="background:#FFFBEB;border:1px solid #FDE68A;color:#78350F;padding:10px;border-radius:12px;font-size:13px;line-height:1.5;margin-bottom:10px;">
+          <strong>Note to seller:</strong> ${escapeHtml(o.seller_note)}
+        </div>
+      ` : ""}
 
       <label class="lbl" style="margin-top:0;">3rd-Party Rider Details (Optional)</label>
       <label class="lbl">Rider Name</label>
@@ -752,24 +757,33 @@ async function loadMyOrders() {
   if (!myVendor) return;
   const baseColumns = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
   const settlementColumns = "vendor_commission,vendor_payable,payout_status,payout_date";
-  let { data, error } = await db
-    .from("orders")
-    .select(`${baseColumns},rider_name,rider_phone,${settlementColumns}`)
-    .eq("vendor_id", myVendor.id)
-    .order("created_at", { ascending: false });
+  const attempts = [
+    `${baseColumns},rider_name,rider_phone,${settlementColumns},seller_note`,
+    `${baseColumns},rider_name,rider_phone,${settlementColumns}`,
+    `${baseColumns},seller_note`,
+    baseColumns
+  ];
+  let data = null;
+  let error = null;
+  let settlementReady = false;
 
-  vendorSettlementReady = !error;
-
-  // Keep the orders tab usable before the manual-payout migration is applied.
-  if (error) {
-    const fallback = await db
+  for (const select of attempts) {
+    const result = await db
       .from("orders")
-      .select(baseColumns)
+      .select(select)
       .eq("vendor_id", myVendor.id)
       .order("created_at", { ascending: false });
-    data = fallback.data;
-    error = fallback.error;
+
+    if (!result.error) {
+      data = result.data;
+      error = null;
+      settlementReady = select.includes("vendor_payable");
+      break;
+    }
+    error = result.error;
   }
+
+  vendorSettlementReady = settlementReady;
 
   if (error) {
     const pane = document.getElementById("paneOrders");
@@ -841,15 +855,18 @@ async function updateStatus(orderId, status) {
   }
 
   if (status === "delivered") {
-    const entered = prompt("Enter the buyer's 6-digit delivery code to confirm delivery (older orders may be 4 digits):");
-    if (entered === null) {
-      await loadMyOrders();
-      return;
-    }
-
-    const code = entered.trim();
-    if (!/^\d{4,6}$/.test(code)) {
-      showToast("Enter the buyer's 6-digit delivery code (older orders may use 4 digits).", "warning");
+    const code = await showPrompt({
+      title: "Confirm delivery",
+      message: "Enter the buyer's delivery code to confirm delivery. Newer orders use 6 digits; older orders may use 4.",
+      label: "Delivery code",
+      placeholder: "4–6 digit code",
+      inputMode: "numeric",
+      autocomplete: "one-time-code",
+      maxLength: 6,
+      confirmText: "Confirm delivery",
+      validate: value => /^\d{4,6}$/.test(value) ? "" : "Enter the buyer's 4–6 digit delivery code."
+    });
+    if (code === null) {
       await loadMyOrders();
       return;
     }

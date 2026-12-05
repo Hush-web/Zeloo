@@ -179,6 +179,47 @@
   overflow-wrap: anywhere;
 }
 
+.zelo-confirm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.zelo-confirm-label {
+  color: #334155;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.zelo-confirm-input {
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 13px;
+  background: #F9FAFB;
+  border: 1px solid #E5E7EB;
+  border-radius: 10px;
+  color: #111827;
+  font: inherit;
+  font-size: 16px;
+  letter-spacing: 0.02em;
+  outline: none;
+}
+
+.zelo-confirm-input:focus {
+  background: #FFFFFF;
+  border-color: #22C55E;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.14);
+}
+
+.zelo-confirm-error {
+  margin: 0;
+  color: #EF4444;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .zelo-confirm-actions {
   display: flex;
   justify-content: flex-end;

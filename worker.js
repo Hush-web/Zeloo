@@ -21,6 +21,7 @@ const ADMIN_ORDER_BASE_COLUMNS = "id,vendor_id,order_code,dispatch_status,items,
 const ADMIN_ORDER_SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone,rider_payout_status,rider_payout_date";
 const VENDOR_ORDER_BASE_COLUMNS = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
 const VENDOR_ORDER_SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone";
+const ORDER_NOTE_COLUMNS = "seller_note";
 
 function getVendorFeeRate(category) {
   const c = String(category || "").trim().toLowerCase();
@@ -154,51 +155,39 @@ async function fetchPublicListings(env) {
     .map(product => ({ ...product, vendors: vendorById[String(product.vendor_id)] }));
 }
 
-async function fetchAdminOrdersSnapshot(env) {
-  const basePath = `${env.SUPABASE_URL}/rest/v1/orders?select=${ADMIN_ORDER_BASE_COLUMNS}&order=created_at.desc`;
-  let res = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/orders?select=${ADMIN_ORDER_BASE_COLUMNS},${ADMIN_ORDER_SETTLEMENT_COLUMNS}&order=created_at.desc`,
-    { headers: serviceHeaders(env) }
-  );
-  let settlementReady = true;
+async function fetchOrdersSnapshot(env, baseColumns, settlementColumns, filter = "") {
+  const attempts = [
+    { columns: `${baseColumns},${settlementColumns},${ORDER_NOTE_COLUMNS}`, settlementReady: true },
+    { columns: `${baseColumns},${settlementColumns}`, settlementReady: true },
+    { columns: `${baseColumns},${ORDER_NOTE_COLUMNS}`, settlementReady: false },
+    { columns: baseColumns, settlementReady: false }
+  ];
+  let lastStatus = 0;
 
-  if (!res.ok) {
-    console.warn("admin settlement columns unavailable, using base order columns:", res.status);
-    settlementReady = false;
-    res = await fetch(basePath, { headers: serviceHeaders(env) });
+  for (const attempt of attempts) {
+    const query = `${env.SUPABASE_URL}/rest/v1/orders?select=${attempt.columns}${filter ? `&${filter}` : ""}&order=created_at.desc`;
+    const res = await fetch(query, { headers: serviceHeaders(env) });
+    if (res.ok) {
+      const rows = await res.json().catch(() => null);
+      return {
+        orders: Array.isArray(rows) ? rows.map(normalizeOrderPayout) : null,
+        settlementReady: attempt.settlementReady
+      };
+    }
+    lastStatus = res.status;
   }
-  if (!res.ok) return { orders: null, settlementReady };
 
-  const rows = await res.json().catch(() => null);
-  return {
-    orders: Array.isArray(rows) ? rows.map(normalizeOrderPayout) : null,
-    settlementReady
-  };
+  console.warn("order snapshot columns unavailable, using base columns:", lastStatus);
+  return { orders: null, settlementReady: false };
+}
+
+async function fetchAdminOrdersSnapshot(env) {
+  return fetchOrdersSnapshot(env, ADMIN_ORDER_BASE_COLUMNS, ADMIN_ORDER_SETTLEMENT_COLUMNS);
 }
 
 async function fetchVendorOrdersSnapshot(env, vendorId) {
-  const filter = `vendor_id=eq.${encodeURIComponent(vendorId)}&order=created_at.desc`;
-  let res = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/orders?select=${VENDOR_ORDER_BASE_COLUMNS},${VENDOR_ORDER_SETTLEMENT_COLUMNS}&${filter}`,
-    { headers: serviceHeaders(env) }
-  );
-  let settlementReady = true;
-
-  if (!res.ok) {
-    console.warn("vendor settlement columns unavailable, using base order columns:", res.status);
-    settlementReady = false;
-    res = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/orders?select=${VENDOR_ORDER_BASE_COLUMNS}&${filter}`,
-      { headers: serviceHeaders(env) }
-    );
-  }
-  if (!res.ok) return { orders: null, settlementReady };
-
-  const rows = await res.json().catch(() => null);
-  return {
-    orders: Array.isArray(rows) ? rows.map(normalizeOrderPayout) : null,
-    settlementReady
-  };
+  const filter = `vendor_id=eq.${encodeURIComponent(vendorId)}`;
+  return fetchOrdersSnapshot(env, VENDOR_ORDER_BASE_COLUMNS, VENDOR_ORDER_SETTLEMENT_COLUMNS, filter);
 }
 
 async function trackOrder(env, orderCode, emailHash) {
@@ -1013,6 +1002,10 @@ export default {
         const deliveryZone = typeof body?.deliveryZone === "string" ? body.deliveryZone.trim() : "";
         const deliveryAddress = typeof body?.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
         const riderNote = typeof body?.riderNote === "string" ? body.riderNote.trim().slice(0, 300) : "";
+        const sellerNoteRaw = typeof body?.sellerNote === "string"
+          ? body.sellerNote
+          : (typeof body?.seller_note === "string" ? body.seller_note : "");
+        const sellerNote = sellerNoteRaw.trim().slice(0, 200);
         if (!isValidReference(reference) || !vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
           return jsonResponse(request, { error: "Missing or invalid checkout fields" }, 400);
         }
@@ -1133,6 +1126,24 @@ export default {
           // Never fail a paid checkout because the optional settlement write
           // failed; the migration trigger and admin derivation are fallbacks.
           console.warn("order settlement patch skipped:", settlementErr);
+        }
+
+        if (sellerNote) {
+          try {
+            const noteRes = await fetch(
+              `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}`,
+              {
+                method: "PATCH",
+                headers: { ...sbHeaders, Prefer: "return=minimal" },
+                body: JSON.stringify({ seller_note: sellerNote })
+              }
+            );
+            if (!noteRes.ok) {
+              console.warn("seller_note column unavailable; note was not stored:", noteRes.status);
+            }
+          } catch (noteErr) {
+            console.warn("seller note patch skipped:", noteErr);
+          }
         }
 
         return jsonResponse(request, {

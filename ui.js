@@ -167,6 +167,144 @@
     });
   }
 
+  let activePrompt = null;
+
+  function showPrompt(options = {}) {
+    const settings = Object.assign({
+      title: "Enter value",
+      message: "",
+      label: "",
+      placeholder: "",
+      value: "",
+      inputMode: "text",
+      autocomplete: "off",
+      maxLength: 200,
+      confirmText: "Confirm",
+      cancelText: "Cancel",
+      validate: null
+    }, options || {});
+
+    return new Promise(resolve => {
+      if (activePrompt) activePrompt(null);
+
+      const previousFocus = document.activeElement;
+      const overlay = document.createElement("div");
+      overlay.className = "zelo-confirm-overlay";
+
+      const card = document.createElement("div");
+      card.className = "zelo-confirm-card";
+      card.setAttribute("role", "dialog");
+      card.setAttribute("aria-modal", "true");
+
+      const title = document.createElement("h2");
+      title.className = "zelo-confirm-title";
+      title.textContent = String(settings.title || "Enter value");
+
+      const message = document.createElement("p");
+      message.className = "zelo-confirm-message";
+      message.textContent = String(settings.message || "");
+      message.hidden = !settings.message;
+
+      const field = document.createElement("label");
+      field.className = "zelo-confirm-field";
+
+      const label = document.createElement("span");
+      label.className = "zelo-confirm-label";
+      label.textContent = String(settings.label || "Value");
+      label.hidden = !settings.label;
+
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "zelo-confirm-input";
+      input.inputMode = String(settings.inputMode || "text");
+      input.autocomplete = String(settings.autocomplete || "off");
+      input.maxLength = Math.max(1, Number(settings.maxLength) || 200);
+      input.placeholder = String(settings.placeholder || "");
+      input.value = String(settings.value || "");
+
+      const error = document.createElement("p");
+      error.className = "zelo-confirm-error";
+      error.hidden = true;
+
+      const actions = document.createElement("div");
+      actions.className = "zelo-confirm-actions";
+
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "zelo-confirm-btn zelo-confirm-cancel";
+      cancel.textContent = String(settings.cancelText || "Cancel");
+
+      const confirm = document.createElement("button");
+      confirm.type = "button";
+      confirm.className = "zelo-confirm-btn zelo-confirm-primary";
+      confirm.textContent = String(settings.confirmText || "Confirm");
+
+      let settled = false;
+      const close = result => {
+        if (settled) return;
+        settled = true;
+        activePrompt = null;
+        document.removeEventListener("keydown", onKeyDown);
+        overlay.classList.remove("is-visible");
+        document.body.classList.remove("zelo-modal-open");
+        setTimeout(() => overlay.remove(), 160);
+        if (previousFocus && typeof previousFocus.focus === "function") {
+          previousFocus.focus();
+        }
+        resolve(result);
+      };
+
+      const submit = () => {
+        const value = input.value.trim();
+        const validation = typeof settings.validate === "function"
+          ? String(settings.validate(value) || "")
+          : "";
+        if (validation) {
+          error.textContent = validation;
+          error.hidden = false;
+          input.focus();
+          return;
+        }
+        close(value);
+      };
+
+      const onKeyDown = event => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          close(null);
+          return;
+        }
+        if (event.key === "Enter" && document.activeElement !== cancel) {
+          event.preventDefault();
+          submit();
+        }
+      };
+
+      input.addEventListener("input", () => {
+        error.hidden = true;
+      });
+      cancel.addEventListener("click", () => close(null));
+      confirm.addEventListener("click", submit);
+      overlay.addEventListener("click", event => {
+        if (event.target === overlay) close(null);
+      });
+      document.addEventListener("keydown", onKeyDown);
+
+      field.append(label, input, error);
+      actions.append(cancel, confirm);
+      card.append(title, message, field, actions);
+      overlay.appendChild(card);
+      document.body.appendChild(overlay);
+      document.body.classList.add("zelo-modal-open");
+      activePrompt = close;
+      requestAnimationFrame(() => overlay.classList.add("is-visible"));
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 50);
+    });
+  }
+
   function friendlyError(error, fallback = "Something went wrong. Please try again.") {
     const raw = typeof error === "string" ? error : (error && error.message) || "";
     console.error("Zelo error:", error);
@@ -198,5 +336,6 @@
 
   window.showToast = showToast;
   window.showConfirm = showConfirm;
+  window.showPrompt = showPrompt;
   window.friendlyError = friendlyError;
 })();

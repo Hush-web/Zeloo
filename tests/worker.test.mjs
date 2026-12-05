@@ -111,8 +111,8 @@ await withFetch(
     const s = String(url);
     if (s.includes("/auth/v1/user")) return json({ id: "admin-1", email: "admin@example.com" });
     if (s.includes("/rest/v1/admin_users")) return json([{ user_id: "admin-1" }]);
-    if (s.includes("/rest/v1/orders")) return json([{ id: "o1", dispatch_status: "delivered" }]);
-    if (s.includes("/rest/v1/vendors")) return json([{ id: "v1", name: "Store" }]);
+    if (s.includes("/rest/v1/orders")) return json([{ id: "o1", dispatch_status: "delivered", seller_note: "No onions" }]);
+    if (s.includes("/rest/v1/vendors")) return json([{ id: "v1", name: "Store", payout_acct_number: "0123456789" }]);
     if (s.includes("/rest/v1/products")) return json([{ id: "p1", vendor_id: "v1", name: "Rice" }]);
     return json({}, 404);
   },
@@ -124,7 +124,9 @@ await withFetch(
       res.status === 200 &&
         body.orders?.[0]?.pending_payout === 0 &&
         body.orders?.[0]?.paid_out === 0 &&
+        body.orders?.[0]?.seller_note === "No onions" &&
         body.stores?.length === 1 &&
+        body.stores?.[0]?.payout_acct_number === "0123456789" &&
         body.products?.length === 1,
       JSON.stringify(body)
     );
@@ -138,7 +140,7 @@ await withFetch(
     if (s.includes("/rest/v1/vendors")) return json([{ id: "v1", owner_id: "vendor-1", name: "Store" }]);
     if (s.includes("/rest/v1/products")) return json([{ id: "p1", vendor_id: "v1", name: "Rice" }]);
     if (s.includes("/rest/v1/orders")) {
-      return json([{ id: "o1", vendor_id: "v1", dispatch_status: "delivered", vendor_payable: 850, payout_status: "pending" }]);
+      return json([{ id: "o1", vendor_id: "v1", dispatch_status: "delivered", vendor_payable: 850, payout_status: "pending", seller_note: "No onions" }]);
     }
     return json({}, 404);
   },
@@ -151,7 +153,8 @@ await withFetch(
         body.vendor?.id === "v1" &&
         body.vendor?.pending_payout === 850 &&
         body.vendor?.paid_out === 0 &&
-        body.orders?.length === 1,
+        body.orders?.length === 1 &&
+        body.orders?.[0]?.seller_note === "No onions",
       JSON.stringify(body)
     );
   }
@@ -171,6 +174,7 @@ const basePayload = {
   customerEmail: "ada@example.com",
   deliveryZone: "Ado Ekiti • Campus",
   deliveryAddress: "Hostel A",
+  sellerNote: "Less pepper, extra napkins",
   items: [{ id: "p1", qty: 1 }],
   courierTier: "standard"
 };
@@ -247,6 +251,7 @@ await withFetch(
 // Checkout creates a six-digit order code and a hashed six-digit delivery code
 let rpcBody = null;
 let settlementPatchBody = null;
+let sellerNotePatchBody = null;
 await withFetch(
   async (url, opts = {}) => {
     const s = String(url);
@@ -256,7 +261,9 @@ await withFetch(
       return json({ status: true, data: { status: "success", currency: "NGN", amount: 1000000, reference: "PSK123456" } });
     if (s.includes("/rest/v1/orders?paystack_ref=")) {
       if (opts.method === "PATCH") {
-        settlementPatchBody = JSON.parse(opts.body);
+        const patch = JSON.parse(opts.body);
+        if ("seller_note" in patch) sellerNotePatchBody = patch;
+        else settlementPatchBody = patch;
         return new Response(null, { status: 204 });
       }
       return json([]);
@@ -285,6 +292,48 @@ await withFetch(
         settlementPatchBody?.payout_status === "pending" &&
         settlementPatchBody?.rider_payout_status === "pending",
       JSON.stringify(settlementPatchBody)
+    );
+    check(
+      "checkout persists seller note",
+      sellerNotePatchBody?.seller_note === "Less pepper, extra napkins",
+      JSON.stringify(sellerNotePatchBody)
+    );
+  }
+);
+
+// Seller note is optional: checkout still succeeds and settlement is saved when
+// the database has not received the seller_note migration yet.
+let noteFallbackPatches = [];
+await withFetch(
+  async (url, opts = {}) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([vendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("api.paystack.co"))
+      return json({ status: true, data: { status: "success", currency: "NGN", amount: 1000000, reference: "PSK123456" } });
+    if (s.includes("/rest/v1/orders?paystack_ref=")) {
+      if (opts.method === "PATCH") {
+        const patch = JSON.parse(opts.body);
+        noteFallbackPatches.push(patch);
+        if ("seller_note" in patch) return json({ message: "column seller_note does not exist" }, 400);
+        return new Response(null, { status: 204 });
+      }
+      return json([]);
+    }
+    if (s.includes("/rpc/create_zelo_order")) return json({});
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout", { method: "POST", body: JSON.stringify(basePayload), env });
+    body = await res.json();
+    check(
+      "checkout still succeeds when seller_note column is missing",
+      res.status === 200 &&
+        body.ok === true &&
+        noteFallbackPatches.length === 2 &&
+        !("seller_note" in noteFallbackPatches[0]) &&
+        "seller_note" in noteFallbackPatches[1],
+      JSON.stringify(noteFallbackPatches)
     );
   }
 );

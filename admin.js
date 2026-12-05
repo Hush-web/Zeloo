@@ -468,7 +468,8 @@ function renderOrders() {
           ? `${riderName}${riderPhone ? ` (${riderPhone})` : ""}`
           : "Unassigned";
         const buyerPhone = order.pii_redacted ? "Redacted (24h)" : (order.buyer_phone || "Not provided");
-        const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${itemsText}. Buyer area: ${order.delivery_zone || "Ado-Ekiti"}. Please confirm prep.`;
+        const sellerNoteText = order.seller_note ? ` Note to seller: ${order.seller_note}.` : "";
+        const vendorText = `Zelo Order #${orderRef} for ${store.name || "Store"}: ${itemsText}. Buyer area: ${order.delivery_zone || "Ado-Ekiti"}.${sellerNoteText} Please confirm prep.`;
         const riderText = `Zelo Pickup #${orderRef} via ${order.courier_name || "3rd-Party Rider"} at ${store.name || "Store"} (${store.address || "Ado-Ekiti"}) -> Dropoff: ${order.delivery_zone || "Ado-Ekiti"}. Rider fee collected: ₦${Number(order.delivery_fee || 0)} (Zelo owes rider; nothing to collect from buyer).`;
         const codeBadge = order.delivery_code_verified
           ? statusPill("Code verified", "ok")
@@ -509,6 +510,11 @@ function renderOrders() {
               <span>Vendor payable <strong>${formatMoney(orderVendorPayable(order))}</strong></span>
               <span>Rider fee <strong>${formatMoney(order.delivery_fee)}</strong></span>
             </div>
+            ${order.seller_note ? `
+              <div class="order-note">
+                <strong>Note to seller:</strong> ${escapeHtml(order.seller_note)}
+              </div>
+            ` : ""}
             <div class="order-footer">
               <details class="dispatch-details">
                 <summary>${svgIcon("bike")} ${hasRider ? "Edit dispatch" : "Assign / dispatch"}</summary>
@@ -655,7 +661,7 @@ function renderVendorDetail() {
     ? `${opening}–${closing} · ${workingDaysLabel(store)}`
     : "Hours not set";
   const accountNumber = String(store.payout_acct_number || "").trim();
-  const accountDisplay = accountNumber || (store.payout_acct_last4 ? `****${store.payout_acct_last4}` : "Not set");
+  const accountDisplay = accountNumber || "No account saved";
 
   title.textContent = store.name || "Vendor";
 
@@ -749,7 +755,14 @@ function renderVendorDetail() {
         </div>
         <div>
           <dt>Account number</dt>
-          <dd>${escapeHtml(accountDisplay)}</dd>
+          <dd>
+            ${accountNumber
+              ? `<code class="account-number">${escapeHtml(accountNumber)}</code>
+                 <button type="button" class="btn btn-secondary btn-small" data-action="copy-account" data-account="${escapeHtml(accountNumber)}">
+                   ${svgIcon("copy", "icon icon-sm")} Copy
+                 </button>`
+              : escapeHtml(accountDisplay)}
+          </dd>
         </div>
         <div>
           <dt>Paystack subaccount</dt>
@@ -1068,9 +1081,7 @@ function renderPayouts() {
               const store = allStores.find(item => String(item.id) === String(group.vendorId)) || {};
               const bank = store.payout_bank || "Bank not set";
               const acctName = store.payout_acct_name || "Account name missing";
-              const last4 = store.payout_acct_last4 ? `****${store.payout_acct_last4}` : "****----";
               const accountNumber = String(store.payout_acct_number || "").trim();
-              const accountDisplay = accountNumber || last4;
               return `
                 <tr>
                   <td>
@@ -1079,12 +1090,12 @@ function renderPayouts() {
                   </td>
                   <td>${escapeHtml(bank)}<div class="table-sub">${escapeHtml(acctName)}</div></td>
                   <td>
-                    <code>${escapeHtml(accountDisplay)}</code>
                     ${accountNumber ? `
+                      <code class="account-number">${escapeHtml(accountNumber)}</code>
                       <button type="button" class="btn btn-secondary btn-small" data-action="copy-account" data-account="${escapeHtml(accountNumber)}">
                         ${svgIcon("copy", "icon icon-sm")} Copy
                       </button>
-                    ` : `<span class="table-sub">Full account number not stored</span>`}
+                    ` : `<span class="table-sub">No account saved</span>`}
                   </td>
                   <td class="num">${formatMoney(group.total)}</td>
                   <td class="actions">
@@ -1365,22 +1376,30 @@ async function checkAdmin(user) {
 }
 
 async function fetchAdminOrders() {
-  const full = await sb
-    .from("orders")
-    .select(`${ORDER_COLUMNS},${SETTLEMENT_COLUMNS}`)
-    .order("created_at", { ascending: false });
+  const attempts = [
+    `${ORDER_COLUMNS},${SETTLEMENT_COLUMNS},seller_note`,
+    `${ORDER_COLUMNS},${SETTLEMENT_COLUMNS}`,
+    `${ORDER_COLUMNS},seller_note`,
+    ORDER_COLUMNS
+  ];
+  let lastError = null;
 
-  if (!full.error) {
-    settlementSchemaReady = true;
-    return full;
+  for (const select of attempts) {
+    const result = await sb
+      .from("orders")
+      .select(select)
+      .order("created_at", { ascending: false });
+
+    if (!result.error) {
+      settlementSchemaReady = select.includes("vendor_payable");
+      return result;
+    }
+    lastError = result.error;
   }
 
-  console.error("Settlement columns unavailable, using fallback order query:", full.error);
+  console.error("Order columns unavailable, using last fallback error:", lastError);
   settlementSchemaReady = false;
-  return sb
-    .from("orders")
-    .select(ORDER_COLUMNS)
-    .order("created_at", { ascending: false });
+  return { data: null, error: lastError };
 }
 
 async function fetchAdminStores() {
@@ -1489,14 +1508,18 @@ async function saveRider(orderId) {
 }
 
 async function verifyAndDeliver(orderId) {
-  const entered = prompt("Enter buyer's 6-digit delivery code to confirm handoff (older orders may be 4 digits):");
-  if (entered === null) return;
-
-  const code = entered.trim();
-  if (!/^\d{4,6}$/.test(code)) {
-    showToast("Enter the buyer's 6-digit delivery code (older orders may use 4 digits).", "warning");
-    return;
-  }
+  const code = await showPrompt({
+    title: "Confirm delivery",
+    message: "Enter the buyer's delivery code to confirm handoff. Newer orders use 6 digits; older orders may use 4.",
+    label: "Delivery code",
+    placeholder: "4–6 digit code",
+    inputMode: "numeric",
+    autocomplete: "one-time-code",
+    maxLength: 6,
+    confirmText: "Confirm delivery",
+    validate: value => /^\d{4,6}$/.test(value) ? "" : "Enter the buyer's 4–6 digit delivery code."
+  });
+  if (code === null) return;
 
   const result = await postDeliveryVerification(orderId, code);
 
@@ -1718,7 +1741,7 @@ document.getElementById("vendorDetailBody").addEventListener("click", event => {
 
   const copyBtn = event.target.closest('[data-action="copy-account"]');
   if (copyBtn) {
-    copyTextToClipboard(copyBtn.getAttribute("data-account"), "Vendor account number copied.");
+    copyTextToClipboard(copyBtn.getAttribute("data-account"), "Account number copied");
     return;
   }
 
@@ -1731,7 +1754,7 @@ document.getElementById("vendorDetailBody").addEventListener("click", event => {
 vendorPayoutsList.addEventListener("click", event => {
   const copyBtn = event.target.closest('[data-action="copy-account"]');
   if (copyBtn) {
-    copyTextToClipboard(copyBtn.getAttribute("data-account"), "Vendor account number copied.");
+    copyTextToClipboard(copyBtn.getAttribute("data-account"), "Account number copied");
     return;
   }
 

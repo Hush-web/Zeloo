@@ -91,6 +91,12 @@ function syncZoneFromCheckout() {
   syncCart();
 }
 
+function updateSellerNoteCounter() {
+  const field = document.getElementById("sellerNoteField");
+  const counter = document.getElementById("sellerNoteCount");
+  if (field && counter) counter.textContent = `${field.value.length}/200`;
+}
+
 function renderPills() {
   document.getElementById("catPills").innerHTML = cats.map(c =>
     `<button type="button" class="pill ${activeCat === c.id ? 'active' : ''}" data-cat="${escapeHtml(c.id)}">${escapeHtml(c.label)}</button>`
@@ -116,6 +122,7 @@ function bindControls() {
   byId("clearCartBtn")?.addEventListener("click", clearCart);
   byId("custZone")?.addEventListener("change", syncZoneFromCheckout);
   byId("courierTier")?.addEventListener("change", syncCart);
+  byId("sellerNoteField")?.addEventListener("input", updateSellerNoteCounter);
   byId("paystackBtn")?.addEventListener("click", triggerPaystack);
 }
 
@@ -503,6 +510,7 @@ async function triggerPaystack() {
   const tier = document.getElementById("courierTier").value;
   const addr = document.getElementById("addrField").value.trim();
   const note = document.getElementById("noteField").value.trim();
+  const sellerNote = document.getElementById("sellerNoteField").value.trim().slice(0, 200);
 
   if (!name || !phone || !email || !addr) {
     showToast("Please enter your Name, Phone Number, Email, and Delivery Address.", "warning");
@@ -530,6 +538,7 @@ async function triggerPaystack() {
         deliveryZone: zone,
         deliveryAddress: addr,
         riderNote: note,
+        sellerNote,
         courierTier: tier,
         items: orderItems
       })
@@ -550,6 +559,8 @@ async function triggerPaystack() {
     document.getElementById("custPhone").value = "";
     document.getElementById("addrField").value = "";
     document.getElementById("noteField").value = "";
+    document.getElementById("sellerNoteField").value = "";
+    updateSellerNoteCounter();
     closeCheckout();
     const sheetEl = document.getElementById("sheetBg");
     if (sheetEl) sheetEl.style.display = "none";
