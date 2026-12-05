@@ -1340,10 +1340,19 @@ async function fetchAdminOrders() {
     .order("created_at", { ascending: false });
 }
 
+async function fetchAdminStores() {
+  const { data, error } = await sb.rpc("zelo_admin_list_vendors");
+  if (!error) return { data: data || [], error: null };
+  if (/function|schema cache|does not exist|could not find/i.test(error.message || "")) {
+    return sb.from("vendors").select("*");
+  }
+  return { data: null, error };
+}
+
 async function loadAll() {
   const [ordersRes, storesRes, productsRes] = await Promise.all([
     fetchAdminOrders(),
-    sb.from("vendors").select("*"),
+    fetchAdminStores(),
     sb.from("products").select("id,vendor_id,name,in_stock,created_at")
   ]);
 

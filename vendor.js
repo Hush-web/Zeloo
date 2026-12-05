@@ -78,6 +78,23 @@ function orderVendorPayable(order) {
   return Math.max(0, Number(order?.subtotal || 0) - commission);
 }
 
+const DISPATCH_STATUS_FLOW = ["paid", "preparing", "ready_for_rider", "in_transit", "delivered"];
+const DISPATCH_STATUS_LABELS = {
+  paid: "Paid (New Order)",
+  preparing: "Preparing in Kitchen / Store",
+  ready_for_rider: "Ready for 3rd-Party Rider Pickup",
+  in_transit: "Handed to 3rd-Party Rider (In Transit)",
+  delivered: "Delivered (Starts 24h PII Redaction)"
+};
+
+function dispatchStatusOptions(currentStatus) {
+  const currentIndex = DISPATCH_STATUS_FLOW.indexOf(currentStatus);
+  return DISPATCH_STATUS_FLOW.map((status, index) => {
+    const disabled = currentIndex >= 0 && index < currentIndex;
+    return `<option value="${status}"${status === currentStatus ? " selected" : ""}${disabled ? " disabled" : ""}>${DISPATCH_STATUS_LABELS[status]}</option>`;
+  }).join("");
+}
+
 const cfg = window.ZELO_CONFIG || {};
 const db = (cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID"))
   ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY)
@@ -217,8 +234,17 @@ async function checkSession() {
   document.getElementById("studioSection").style.display = "block";
   document.getElementById("logoutBtn").style.display = "inline-block";
 
-  const { data: vData } = await db.from("vendors").select("*").eq("owner_id", currentUser.id).maybeSingle();
-  myVendor = vData;
+  let vData = null;
+  let vError = null;
+  ({ data: vData, error: vError } = await db.rpc("zelo_get_my_vendor"));
+  if (vError && /function|schema cache|does not exist|could not find/i.test(vError.message || "")) {
+    ({ data: vData, error: vError } = await db.from("vendors").select("*").eq("owner_id", currentUser.id).maybeSingle());
+  }
+  if (vError) {
+    console.error("Could not load vendor profile:", vError);
+    showToast(friendlyError(vError, "Could not load your storefront. Please refresh and try again."), "error");
+  }
+  myVendor = Array.isArray(vData) ? vData[0] : vData;
 
   if (!myVendor) {
     showTab("store");
@@ -638,7 +664,7 @@ async function loadMyOrders() {
 
   pane.innerHTML = myOrders.map(o => {
       const safeId = escapeHtml(o.id);
-      const statusVal = escapeHtml(o.dispatch_status || "paid");
+      const rawStatus = o.dispatch_status || "paid";
       const itemsText = (o.items || []).map(i => `${escapeHtml(i.qty)}× ${escapeHtml(i.name)}`).join(", ");
       const contactBlock = o.pii_redacted
         ? `<span class="muted">🔒 Buyer contact & address redacted (24h post-delivery privacy rule)</span>`
@@ -676,11 +702,7 @@ async function loadMyOrders() {
 
       <label class="lbl">Update Fulfillment & 3rd-Party Dispatch Status</label>
         <select class="field" style="padding:9px;" data-action="update-status" data-order-id="${safeId}">
-          <option value="paid" ${statusVal === 'paid' ? 'selected' : ""}>Paid (New Order)</option>
-          <option value="preparing" ${statusVal === 'preparing' ? 'selected' : ""}>Preparing in Kitchen / Store</option>
-          <option value="ready_for_rider" ${statusVal === 'ready_for_rider' ? 'selected' : ""}>Ready for 3rd-Party Rider Pickup</option>
-          <option value="in_transit" ${statusVal === 'in_transit' ? 'selected' : ""}>Handed to 3rd-Party Rider (In Transit)</option>
-          <option value="delivered" ${statusVal === 'delivered' ? 'selected' : ""}>Delivered (Starts 24h PII Redaction)</option>
+          ${dispatchStatusOptions(rawStatus)}
       </select>
     </div>
     `;
@@ -729,6 +751,22 @@ async function saveRider(orderId) {
 }
 
 async function updateStatus(orderId, status) {
+  const order = myOrders.find(item => String(item.id) === String(orderId));
+  const currentStatus = order?.dispatch_status || "paid";
+  const currentIndex = DISPATCH_STATUS_FLOW.indexOf(currentStatus);
+  const nextIndex = DISPATCH_STATUS_FLOW.indexOf(status);
+
+  if (currentStatus === "delivered" && status !== "delivered") {
+    showToast("Delivered orders cannot be changed back to an earlier status.", "warning");
+    await loadMyOrders();
+    return;
+  }
+  if (nextIndex === -1 || (currentIndex >= 0 && nextIndex < currentIndex)) {
+    showToast("Orders cannot move backward in the fulfilment flow.", "warning");
+    await loadMyOrders();
+    return;
+  }
+
   if (status === "delivered") {
     const entered = prompt("Enter the buyer's 6-digit delivery code to confirm delivery (older orders may be 4 digits):");
     if (entered === null) {
@@ -760,6 +798,7 @@ async function updateStatus(orderId, status) {
     }
 
     pendingDelivery = null;
+    showToast("Delivery confirmed.", "success");
     await loadMyOrders();
     return;
   }
@@ -776,6 +815,8 @@ async function updateStatus(orderId, status) {
   const { error } = await db.from("orders").update({ dispatch_status: status }).eq("id", orderId);
   if (error) {
     showToast(friendlyError(error, "Could not update order status. Please try again."), "error");
+  } else {
+    showToast("Order status updated.", "success");
   }
   await loadMyOrders();
 }

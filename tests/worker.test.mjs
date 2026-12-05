@@ -137,6 +137,28 @@ await withFetch(
   }
 );
 
+let raceRefLookups = 0;
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([vendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("api.paystack.co"))
+      return json({ status: true, data: { status: "success", currency: "NGN", amount: 1000000, reference: "PSK123456" } });
+    if (s.includes("/rest/v1/orders?paystack_ref=")) {
+      raceRefLookups++;
+      return json(raceRefLookups === 1 ? [] : [{ id: "existing" }]);
+    }
+    if (s.includes("/rpc/create_zelo_order")) return json({ message: "duplicate key" }, 409);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout", { method: "POST", body: JSON.stringify(basePayload), env });
+    body = await res.json();
+    check("checkout concurrent replay -> 409", res.status === 409, `status ${res.status} ${JSON.stringify(body)}`);
+  }
+);
+
 // Checkout creates a six-digit order code and a hashed six-digit delivery code
 let rpcBody = null;
 let settlementPatchBody = null;

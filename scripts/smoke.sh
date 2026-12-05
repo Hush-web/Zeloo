@@ -162,6 +162,14 @@ else
   bad "vendors read failed (HTTP $HTTP_CODE)" "$(cat "$TMP/body")"
 fi
 
+req GET "$SB_URL/rest/v1/vendors?select=payout_acct_number&limit=1" "" \
+  "apikey: $SB_ANON_KEY" "Authorization: Bearer $SB_ANON_KEY"
+if [ "$HTTP_CODE" = "400" ] || [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; then
+  ok "payout account numbers are not readable by anon"
+else
+  bad "payout account numbers readable by anon key" "$(cat "$TMP/body")"
+fi
+
 # --- Supabase: RLS denies direct sensitive reads ---------------------------
 bold "7. RLS checks (sensitive tables must not leak)"
 req GET "$SB_URL/rest/v1/orders?select=id,order_code&limit=5" "" \

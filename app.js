@@ -124,7 +124,9 @@ async function loadMarketplace() {
   }
 
   const [vRes, pRes] = await Promise.all([
-    db.from("vendors").select("*").order("created_at", { ascending: false }),
+    db.from("vendors")
+      .select("id,name,handle,slug,bio,zone,prep_time,delivery_fee,banner_url,rating,promo,is_active,is_accepting_orders,opening_time,closing_time,working_days,created_at")
+      .order("created_at", { ascending: false }),
     db.from("products").select("*").order("created_at", { ascending: false })
   ]);
 

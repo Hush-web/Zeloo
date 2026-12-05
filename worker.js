@@ -847,6 +847,14 @@ export default {
         });
 
         if (!rpcRes.ok) {
+          const raceRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}&select=id&limit=1`,
+            { headers: sbHeaders }
+          );
+          const raceOrders = await raceRes.json().catch(() => []);
+          if (raceRes.ok && Array.isArray(raceOrders) && raceOrders.length > 0) {
+            return jsonResponse(request, { error: "Payment reference has already been used" }, 409);
+          }
           console.error("create_zelo_order RPC failed:", rpcRes.status);
           return jsonResponse(request, { error: "Could not record order" }, 500);
         }
