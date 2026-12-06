@@ -72,6 +72,51 @@ const env = {
   PAYSTACK_SECRET_KEY: "sk_test_x"
 };
 
+// Payout setup must use the server-side percentage and must not be cached.
+let subaccountPayload = null;
+await withFetch(
+  async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes("/auth/v1/user")) return json({ id: "vendor-1", email: "vendor@example.com" });
+    if (s.includes("api.paystack.co/subaccount")) {
+      subaccountPayload = JSON.parse(init.body);
+      return json({
+        status: true,
+        data: {
+          subaccount_code: "ACCT_test",
+          settlement_bank: "058",
+          account_number: "0123456789"
+        }
+      });
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/create-subaccount", {
+      method: "POST",
+      headers: { Authorization: "Bearer test", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        businessName: "Store",
+        bankCode: "058",
+        accountNumber: "0123456789",
+        percentageCharge: 0
+      }),
+      env
+    });
+    body = await res.json();
+    check(
+      "create-subaccount forces server payout percentage",
+      res.status === 200 && subaccountPayload?.percentage_charge === 10,
+      `status ${res.status} payload ${JSON.stringify(subaccountPayload)}`
+    );
+    check(
+      "API responses are not cached",
+      res.headers.get("Cache-Control") === "no-store",
+      `cache-control ${res.headers.get("Cache-Control")}`
+    );
+  }
+);
+
 // Public marketplace endpoints
 const publicVendor = { id: "v1", name: "Store", slug: "store", is_active: true };
 const publicProduct = { id: "p1", vendor_id: "v1", name: "Rice", price: 1000, in_stock: true };

@@ -4,6 +4,7 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 const PLATFORM_FEE_NAIRA = 300;
+const PAYSTACK_SUBACCOUNT_PERCENTAGE = 10;
 const LOYALTY_DELIVERY_DISCOUNT_NAIRA = 400;
 const REFERRAL_DELIVERY_DISCOUNT_NAIRA = 400;
 const LOYALTY_ORDER_INTERVAL = 5;
@@ -53,6 +54,8 @@ function jsonResponse(request, data, status = 200) {
     status,
     headers: {
       "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
       ...getCorsHeaders(request)
     }
   });
@@ -971,6 +974,10 @@ export default {
         return jsonResponse(request, { verified: false, error: auth.error }, auth.status);
       }
 
+      if (await tooManyRequests("verify-payment", request, 30, 60)) {
+        return jsonResponse(request, { verified: false, error: "Too many verification attempts. Try again shortly." }, 429);
+      }
+
       try {
         const body = await request.json();
         const reference = typeof body?.reference === "string" ? body.reference.trim() : "";
@@ -1010,12 +1017,15 @@ export default {
         return jsonResponse(request, { error: auth.error }, auth.status);
       }
 
+      if (await tooManyRequests("create-subaccount", request, 5, 3600)) {
+        return jsonResponse(request, { error: "Too many payout setup attempts. Try again later." }, 429);
+      }
+
       try {
         const body = await request.json();
         const businessName = typeof body?.businessName === "string" ? body.businessName.trim() : "";
         const bankCode = typeof body?.bankCode === "string" ? body.bankCode.trim() : "";
         const accountNumber = typeof body?.accountNumber === "string" ? body.accountNumber.trim() : "";
-        const percentageCharge = body?.percentageCharge;
 
         if (
           businessName.length < 2 ||
@@ -1025,14 +1035,6 @@ export default {
         ) {
           return jsonResponse(request, { error: "Invalid business name, bank code, or 10-digit account number" }, 400);
         }
-
-        const charge =
-          typeof percentageCharge === "number" &&
-          Number.isFinite(percentageCharge) &&
-          percentageCharge >= 0 &&
-          percentageCharge <= 50
-            ? percentageCharge
-            : 10;
 
         const psRes = await fetch("https://api.paystack.co/subaccount", {
           method: "POST",
@@ -1044,7 +1046,7 @@ export default {
             business_name: businessName,
             settlement_bank: bankCode,
             account_number: accountNumber,
-            percentage_charge: charge
+            percentage_charge: PAYSTACK_SUBACCOUNT_PERCENTAGE
           })
         });
 
