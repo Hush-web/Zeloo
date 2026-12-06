@@ -525,6 +525,9 @@ const webhookEvent = {
 };
 const webhookRaw = JSON.stringify(webhookEvent);
 
+res = await call("/api/paystack/webhook", { env });
+check("paystack webhook health probe returns 200", res.status === 200, `status ${res.status}`);
+
 res = await call("/api/paystack/webhook", {
   method: "POST",
   headers: { "Content-Type": "application/json", "x-paystack-signature": "bad" },
@@ -532,6 +535,21 @@ res = await call("/api/paystack/webhook", {
   env
 });
 check("paystack webhook rejects a bad signature", res.status === 401, `status ${res.status}`);
+
+const webhookSecret = "whsec_test_x";
+const newWebhookRaw = JSON.stringify({ event: "transfer.success", data: {} });
+const newWebhookSignature = await hmacSha512(webhookSecret, newWebhookRaw);
+res = await call("/api/paystack/webhook", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "paystack-signature": newWebhookSignature },
+  body: newWebhookRaw,
+  env: { ...env, PAYSTACK_WEBHOOK_SECRET: webhookSecret }
+});
+check(
+  "paystack webhook accepts Paystack-Signature with webhook secret",
+  res.status === 200,
+  `status ${res.status}`
+);
 
 const webhookSignature = await hmacSha512(env.PAYSTACK_SECRET_KEY, webhookRaw);
 const pendingPayload = {

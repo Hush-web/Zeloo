@@ -1214,6 +1214,11 @@ export default {
       return jsonResponse(request, { status: "ok" });
     }
 
+    // A harmless health probe for dashboard URL validation and uptime checks.
+    if (url.pathname === "/api/paystack/webhook" && request.method === "GET") {
+      return jsonResponse(request, { status: "ok" });
+    }
+
     // Signed Paystack webhook. Verify against the raw body before parsing.
     // This is the recovery path when the browser callback never returns.
     if (url.pathname === "/api/paystack/webhook" && request.method === "POST") {
@@ -1221,9 +1226,23 @@ export default {
         return jsonResponse(request, { error: "Webhook service misconfigured" }, 500);
       }
 
-      const signature = request.headers.get("x-paystack-signature") || "";
       const rawBody = await request.text();
-      if (!(await verifyPaystackWebhookSignature(rawBody, signature, env.PAYSTACK_SECRET_KEY))) {
+      const signatures = [
+        request.headers.get("paystack-signature"),
+        request.headers.get("x-paystack-signature")
+      ].filter(Boolean);
+      const signingSecrets = [env.PAYSTACK_WEBHOOK_SECRET, env.PAYSTACK_SECRET_KEY].filter(Boolean);
+      let signatureValid = false;
+      for (const signature of signatures) {
+        for (const secret of signingSecrets) {
+          if (await verifyPaystackWebhookSignature(rawBody, signature, secret)) {
+            signatureValid = true;
+            break;
+          }
+        }
+        if (signatureValid) break;
+      }
+      if (!signatureValid) {
         return jsonResponse(request, { error: "Invalid webhook signature" }, 401);
       }
 
