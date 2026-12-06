@@ -317,6 +317,10 @@ function randomHexToken(byteLength = 24) {
   return Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+function randomCheckoutReference() {
+  return `ZLO-${Date.now().toString(36).toUpperCase()}-${randomHexToken(8).toUpperCase()}`;
+}
+
 function normalizeReferralCode(value) {
   const code = String(value || "").trim().toUpperCase();
   return /^[A-Z0-9-]{4,40}$/.test(code) ? code : "";
@@ -592,7 +596,8 @@ async function verifyPaystackTransaction(secretKey, reference, expectedAmountNai
     verified: true,
     reference: tx.reference,
     amountNaira: paidNaira,
-    paidAt: tx.paid_at
+    paidAt: tx.paid_at,
+    transactionId: tx.id || null
   };
 }
 
@@ -809,6 +814,391 @@ async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyBy
   };
 }
 
+function constantTimeEqualHex(a, b) {
+  const left = String(a || "").toLowerCase();
+  const right = String(b || "").toLowerCase();
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let i = 0; i < left.length; i++) {
+    diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+async function verifyPaystackWebhookSignature(rawBody, signature, secret) {
+  if (!rawBody || !signature || !secret) return false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-512" },
+      false,
+      ["sign"]
+    );
+    const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody));
+    const expected = Array.from(new Uint8Array(digest))
+      .map(b => b.toString(16).padStart(2, "0"))
+      .join("");
+    return constantTimeEqualHex(expected, signature);
+  } catch {
+    return false;
+  }
+}
+
+async function loadPendingCheckout(env, reference) {
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_pending_checkouts?reference=eq.${encodeURIComponent(reference)}&select=*&limit=1`,
+    { headers: serviceHeaders(env) }
+  );
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Pending checkout lookup failed: ${res.status}`);
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) ? rows[0] || null : null;
+}
+
+async function preparePendingCheckout(env, body) {
+  const vendorId = typeof body?.vendorId === "string" ? body.vendorId.trim() : "";
+  const customerName = typeof body?.customerName === "string" ? body.customerName.trim() : "";
+  const customerPhone = typeof body?.customerPhone === "string" ? body.customerPhone.trim() : "";
+  const customerEmail = typeof body?.customerEmail === "string" ? body.customerEmail.trim() : "";
+  const deliveryZone = typeof body?.deliveryZone === "string" ? body.deliveryZone.trim() : "";
+  const deliveryAddress = typeof body?.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
+  const riderNote = typeof body?.riderNote === "string" ? body.riderNote.trim().slice(0, 300) : "";
+  const sellerNoteRaw = typeof body?.sellerNote === "string"
+    ? body.sellerNote
+    : (typeof body?.seller_note === "string" ? body.seller_note : "");
+  const sellerNote = sellerNoteRaw.trim().slice(0, 200);
+  const isGift = body?.isGift === true || body?.is_gift === true;
+  const recipientName = typeof body?.recipientName === "string" ? body.recipientName.trim().slice(0, 120) : "";
+  const recipientPhone = typeof body?.recipientPhone === "string" ? body.recipientPhone.trim().slice(0, 40) : "";
+  const giftMessage = typeof body?.giftMessage === "string" ? body.giftMessage.trim().slice(0, 240) : "";
+  const referralCode = normalizeReferralCode(body?.referralCode || body?.ref);
+  const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
+
+  if (!vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
+    return { ok: false, status: 400, error: "Missing or invalid checkout fields" };
+  }
+  if (isGift && (!recipientName || !recipientPhone)) {
+    return { ok: false, status: 400, error: "Recipient name and phone are required for a gift order" };
+  }
+
+  let qtyByProductId;
+  let groupBreakdown = null;
+  let groupCart = null;
+  if (groupCartToken) {
+    groupCart = await loadGroupCart(env, groupCartToken);
+    if (!groupCart) return { ok: false, status: 404, error: "Group cart not found or expired" };
+    if (String(groupCart.cart.vendor_id) !== String(vendorId)) {
+      return { ok: false, status: 400, error: "Group cart does not match this store" };
+    }
+    qtyByProductId = groupQtyByProduct(groupCart.items);
+    groupBreakdown = buildGroupBreakdown(groupCart.items);
+    if (qtyByProductId.size === 0) {
+      return { ok: false, status: 400, error: "Group cart is empty" };
+    }
+  } else {
+    const cart = parseCartItems(body?.items);
+    if (!cart.ok) return { ok: false, status: cart.status, error: cart.error };
+    qtyByProductId = cart.qtyByProductId;
+  }
+
+  const courierTier = normalizeCourierTier(body?.courierTier);
+  const quote = await buildOrderQuote(env, {
+    vendorId,
+    deliveryZone,
+    courierTier,
+    qtyByProductId
+  });
+  if (!quote.ok) return quote;
+
+  const emailHash = await sha256Hex(customerEmail);
+  const phoneHash = await sha256Phone(customerPhone);
+  const loyalty = await getLoyaltyProgress(env, emailHash, phoneHash);
+  const credit = await fetchAvailableCredit(env, emailHash, phoneHash);
+  const discountNaira = credit
+    ? Math.min(Number(credit.amount_naira) || 0, quote.deliveryFee)
+    : 0;
+  const totalAmount = Math.max(0, quote.totalAmount - discountNaira);
+
+  const referralRow = referralCode ? await getReferralCodeRow(env, referralCode) : null;
+  const selfReferral = referralRow
+    ? (referralRow.owner_email_hash && referralRow.owner_email_hash === emailHash) ||
+      (referralRow.owner_phone_hash && referralRow.owner_phone_hash === phoneHash)
+    : false;
+  const validReferralCode = referralRow && !selfReferral ? referralRow.code : "";
+  const orderCode = randomOrderCode();
+  const deliveryCode = randomDeliveryCode();
+  const giftTrackToken = isGift ? randomHexToken(24) : "";
+
+  return {
+    ok: true,
+    vendorId,
+    vendorName: quote.vendor.name,
+    amountNaira: totalAmount,
+    subtotal: quote.subtotal,
+    deliveryFee: quote.deliveryFee,
+    discountNaira,
+    platformFee: PLATFORM_FEE_NAIRA,
+    totalAmount,
+    courierName: quote.courierName,
+    loyalty,
+    payload: {
+      vendorId,
+      vendorName: quote.vendor.name,
+      customerName,
+      customerPhone,
+      deliveryZone,
+      deliveryAddress,
+      riderNote,
+      sellerNote,
+      isGift,
+      recipientName,
+      recipientPhone,
+      giftMessage,
+      emailHash,
+      phoneHash,
+      discountNaira,
+      totalAmount,
+      subtotal: quote.subtotal,
+      deliveryFee: quote.deliveryFee,
+      vendorCommissionNaira: quote.vendorCommissionNaira,
+      vendorPayoutNaira: quote.vendorPayoutNaira,
+      courierName: quote.courierName,
+      verifiedItems: quote.verifiedItems,
+      validReferralCode,
+      groupCartId: groupCart?.cart?.id || null,
+      groupBreakdown,
+      creditId: credit?.id || null,
+      orderCode,
+      deliveryCode,
+      giftTrackToken,
+      loyalty
+    }
+  };
+}
+
+function pendingCheckoutResponse(pending, overrides = {}) {
+  const p = pending.payload || {};
+  return {
+    ok: true,
+    orderCode: overrides.orderCode || p.orderCode || pending.order_code || "",
+    deliveryCode: overrides.deliveryCode || p.deliveryCode || "",
+    subtotal: Number(p.subtotal) || 0,
+    deliveryFee: Number(p.deliveryFee) || 0,
+    discountNaira: Number(p.discountNaira) || 0,
+    platformFee: PLATFORM_FEE_NAIRA,
+    vendorCommissionNaira: Number(p.vendorCommissionNaira) || 0,
+    vendorPayoutNaira: Number(p.vendorPayoutNaira) || 0,
+    totalAmount: Number(p.totalAmount) || Number(pending.amount_naira) || 0,
+    courierName: p.courierName || "",
+    vendorName: p.vendorName || "",
+    isGift: Boolean(p.isGift),
+    giftToken: p.isGift ? (p.giftTrackToken || null) : null,
+    recipientName: p.isGift ? (p.recipientName || null) : null,
+    loyalty: p.loyalty || null,
+    referralCode: overrides.referralCode ?? pending.response?.referralCode ?? null,
+    ...overrides
+  };
+}
+
+async function markPendingCheckoutCompleted(env, reference, response, orderCode, transactionId) {
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_pending_checkouts?reference=eq.${encodeURIComponent(reference)}`,
+    {
+      method: "PATCH",
+      headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+      body: JSON.stringify({
+        status: "completed",
+        response,
+        order_code: orderCode || null,
+        paystack_transaction_id: transactionId || null,
+        completed_at: new Date().toISOString()
+      })
+    }
+  );
+  if (!res.ok) {
+    console.warn("pending checkout completion write failed:", res.status);
+  }
+}
+
+async function finalizePendingCheckout(env, pending, { transactionId = null } = {}) {
+  const p = pending.payload || {};
+  const reference = pending.reference;
+
+  if (pending.status === "completed") {
+    return { ok: true, response: pending.response || pendingCheckoutResponse(pending) };
+  }
+
+  if (!p.vendorId || !Array.isArray(p.verifiedItems) || p.verifiedItems.length === 0) {
+    return { ok: false, status: 400, error: "Checkout session is invalid" };
+  }
+
+  const sbHeaders = serviceHeaders(env);
+  const existingRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}&select=id&limit=1`,
+    { headers: sbHeaders }
+  );
+  const existingOrders = existingRes.ok ? await existingRes.json().catch(() => []) : [];
+  if (Array.isArray(existingOrders) && existingOrders.length > 0) {
+    const response = pending.response || pendingCheckoutResponse(pending);
+    await markPendingCheckoutCompleted(env, reference, response, response.orderCode, transactionId);
+    return { ok: true, response };
+  }
+
+  const orderCode = p.orderCode || pending.order_code || randomOrderCode();
+  const deliveryCode = p.deliveryCode || randomDeliveryCode();
+  const deliveryCodeHash = await sha256Hex(deliveryCode);
+  const orderDeliveryName = p.isGift ? p.recipientName : p.customerName;
+  const orderDeliveryPhone = p.isGift ? p.recipientPhone : p.customerPhone;
+
+  const rpcRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/create_zelo_order`, {
+    method: "POST",
+    headers: sbHeaders,
+    body: JSON.stringify({
+      p_buyer_email_hash: p.emailHash,
+      p_courier_name: p.courierName,
+      p_customer_name: orderDeliveryName,
+      p_customer_phone: orderDeliveryPhone,
+      p_delivery_address: p.deliveryAddress,
+      p_delivery_code: deliveryCodeHash,
+      p_delivery_fee: p.deliveryFee,
+      p_delivery_fee_paid_on_delivery: false,
+      p_delivery_zone: p.deliveryZone || "Ado-Ekiti Central",
+      p_items: p.verifiedItems,
+      p_order_code: orderCode,
+      p_paystack_ref: reference,
+      p_platform_fee: PLATFORM_FEE_NAIRA,
+      p_rider_note: p.riderNote,
+      p_subtotal: p.subtotal,
+      p_total_amount: p.totalAmount,
+      p_vendor_id: p.vendorId
+    })
+  });
+
+  if (!rpcRes.ok) {
+    const raceRes = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}&select=id&limit=1`,
+      { headers: sbHeaders }
+    );
+    const raceOrders = raceRes.ok ? await raceRes.json().catch(() => []) : [];
+    if (Array.isArray(raceOrders) && raceOrders.length > 0) {
+      const response = pending.response || pendingCheckoutResponse(pending, { orderCode, deliveryCode });
+      await markPendingCheckoutCompleted(env, reference, response, orderCode, transactionId);
+      return { ok: true, response };
+    }
+    console.error("create_zelo_order RPC failed for pending checkout:", rpcRes.status);
+    return { ok: false, status: 500, error: "Could not record order" };
+  }
+
+  const settlementPatch = {
+    vendor_commission: p.vendorCommissionNaira,
+    vendor_payable: p.vendorPayoutNaira,
+    payout_status: "pending",
+    rider_payout_status: "pending"
+  };
+  const retentionPatch = {
+    buyer_phone_hash: p.phoneHash || null,
+    referred_by_code: p.validReferralCode || null,
+    loyalty_discount_naira: p.discountNaira
+  };
+  if (p.isGift) {
+    retentionPatch.is_gift = true;
+    retentionPatch.recipient_name = p.recipientName;
+    retentionPatch.recipient_phone = p.recipientPhone;
+    retentionPatch.gift_message = p.giftMessage || null;
+    retentionPatch.gift_track_token = p.giftTrackToken;
+  }
+  if (p.groupBreakdown) retentionPatch.group_breakdown = p.groupBreakdown;
+
+  let retentionStored = false;
+  try {
+    const settlementRes = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}`,
+      {
+        method: "PATCH",
+        headers: { ...sbHeaders, Prefer: "return=minimal" },
+        body: JSON.stringify({ ...settlementPatch, ...retentionPatch })
+      }
+    );
+    if (settlementRes.ok) {
+      retentionStored = true;
+    } else {
+      console.warn("retention columns unavailable for pending checkout; saving settlement only:", settlementRes.status);
+      await fetch(
+        `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}`,
+        {
+          method: "PATCH",
+          headers: { ...sbHeaders, Prefer: "return=minimal" },
+          body: JSON.stringify(settlementPatch)
+        }
+      );
+    }
+  } catch (settlementErr) {
+    console.warn("pending checkout settlement patch skipped:", settlementErr);
+  }
+
+  if (p.sellerNote) {
+    try {
+      await fetch(
+        `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}`,
+        {
+          method: "PATCH",
+          headers: { ...sbHeaders, Prefer: "return=minimal" },
+          body: JSON.stringify({ seller_note: p.sellerNote })
+        }
+      );
+    } catch (noteErr) {
+      console.warn("pending checkout seller note skipped:", noteErr);
+    }
+  }
+
+  if (p.creditId && Number(p.discountNaira) > 0) {
+    try {
+      await markCreditUsed(env, p.creditId, orderCode);
+    } catch (creditErr) {
+      console.warn("pending checkout credit claim skipped:", creditErr);
+    }
+  }
+
+  if (p.groupCartId) {
+    try {
+      await fetch(
+        `${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items?cart_id=eq.${encodeURIComponent(p.groupCartId)}`,
+        { method: "DELETE", headers: { ...sbHeaders, Prefer: "return=minimal" } }
+      );
+      await fetch(
+        `${env.SUPABASE_URL}/rest/v1/zelo_group_carts?id=eq.${encodeURIComponent(p.groupCartId)}`,
+        { method: "DELETE", headers: { ...sbHeaders, Prefer: "return=minimal" } }
+      );
+    } catch (groupErr) {
+      console.warn("pending checkout group cart cleanup skipped:", groupErr);
+    }
+  }
+
+  const ownReferralCode = await getOrCreateReferralCode(env, p.emailHash, p.phoneHash);
+  const response = pendingCheckoutResponse(pending, {
+    orderCode,
+    deliveryCode,
+    giftToken: retentionStored ? (p.giftTrackToken || null) : null,
+    referralCode: ownReferralCode || null
+  });
+  await markPendingCheckoutCompleted(env, reference, response, orderCode, transactionId);
+  return { ok: true, response };
+}
+
+async function cleanupPendingCheckouts(env) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return;
+  const cutoff = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+  try {
+    await fetch(
+      `${env.SUPABASE_URL}/rest/v1/zelo_pending_checkouts?created_at=lt.${encodeURIComponent(cutoff)}`,
+      { method: "DELETE", headers: { ...serviceHeaders(env), Prefer: "return=minimal" } }
+    );
+  } catch (err) {
+    console.warn("pending checkout cleanup skipped:", err);
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
@@ -822,6 +1212,68 @@ export default {
 
     if (url.pathname === "/api/health" && request.method === "GET") {
       return jsonResponse(request, { status: "ok" });
+    }
+
+    // Signed Paystack webhook. Verify against the raw body before parsing.
+    // This is the recovery path when the browser callback never returns.
+    if (url.pathname === "/api/paystack/webhook" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !env.PAYSTACK_SECRET_KEY) {
+        return jsonResponse(request, { error: "Webhook service misconfigured" }, 500);
+      }
+
+      const signature = request.headers.get("x-paystack-signature") || "";
+      const rawBody = await request.text();
+      if (!(await verifyPaystackWebhookSignature(rawBody, signature, env.PAYSTACK_SECRET_KEY))) {
+        return jsonResponse(request, { error: "Invalid webhook signature" }, 401);
+      }
+
+      let event;
+      try {
+        event = JSON.parse(rawBody);
+      } catch {
+        return jsonResponse(request, { error: "Invalid webhook payload" }, 400);
+      }
+
+      if (event?.event !== "charge.success" || event?.data?.status !== "success") {
+        return jsonResponse(request, { ok: true });
+      }
+
+      const reference = typeof event.data.reference === "string" ? event.data.reference.trim() : "";
+      if (!isValidReference(reference)) {
+        return jsonResponse(request, { error: "Invalid reference" }, 400);
+      }
+
+      const pending = await loadPendingCheckout(env, reference);
+      if (!pending) {
+        const orderRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}&select=id&limit=1`,
+          { headers: serviceHeaders(env) }
+        );
+        const orders = orderRes.ok ? await orderRes.json().catch(() => []) : [];
+        if (!Array.isArray(orders) || orders.length === 0) {
+          console.warn("paystack webhook unmatched reference:", reference);
+        }
+        return jsonResponse(request, { ok: true, matched: Array.isArray(orders) && orders.length > 0 });
+      }
+
+      const amountKobo = Number(event.data.amount || 0);
+      const currency = String(event.data.currency || "");
+      if (
+        currency !== "NGN" ||
+        !Number.isFinite(amountKobo) ||
+        amountKobo < Number(pending.amount_naira) * 100
+      ) {
+        console.warn("paystack webhook amount mismatch:", reference);
+        return jsonResponse(request, { error: "Payment amount does not match checkout" }, 400);
+      }
+
+      const result = await finalizePendingCheckout(env, pending, {
+        transactionId: event.data.id || null
+      });
+      if (!result.ok) {
+        return jsonResponse(request, { error: result.error }, result.status || 500);
+      }
+      return jsonResponse(request, { ok: true, matched: true });
     }
 
     // Public marketplace data. These use the service role so browser clients do
@@ -1570,6 +2022,113 @@ export default {
       }
     }
 
+    // 4a. Create a pending checkout before the Paystack modal opens. The cart,
+    // quote, delivery code, rewards, and gift/group metadata are frozen here so
+    // the webhook can finish the order even if the browser callback is lost.
+    if (url.pathname === "/api/checkout/init" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Checkout service misconfigured" }, 500);
+      }
+
+      if (await tooManyRequests("checkout-init", request, 30, 60)) {
+        return jsonResponse(request, { error: "Too many checkout attempts. Try again shortly." }, 429);
+      }
+
+      try {
+        const body = await request.json();
+        const prepared = await preparePendingCheckout(env, body);
+        if (!prepared.ok) {
+          return jsonResponse(request, { error: prepared.error }, prepared.status);
+        }
+
+        const reference = randomCheckoutReference();
+        const insertRes = await fetch(`${env.SUPABASE_URL}/rest/v1/zelo_pending_checkouts`, {
+          method: "POST",
+          headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+          body: JSON.stringify({
+            reference,
+            vendor_id: prepared.vendorId,
+            amount_naira: prepared.amountNaira,
+            payload: prepared.payload
+          })
+        });
+
+        const responseBody = {
+          ok: true,
+          reference,
+          amountNaira: prepared.amountNaira,
+          subtotal: prepared.subtotal,
+          deliveryFee: prepared.deliveryFee,
+          discountNaira: prepared.discountNaira,
+          platformFee: prepared.platformFee,
+          totalAmount: prepared.totalAmount,
+          courierName: prepared.courierName,
+          vendorName: prepared.vendorName,
+          loyalty: prepared.loyalty
+        };
+
+        if (!insertRes.ok) {
+          // Keep checkout working during the window before the pending-checkout
+          // migration is applied. The browser falls back to /api/checkout.
+          console.error("pending checkout insert failed:", insertRes.status);
+          return jsonResponse(request, { ...responseBody, pending: false });
+        }
+
+        return jsonResponse(request, { ...responseBody, pending: true });
+      } catch (err) {
+        console.error("checkout init error:", err);
+        return jsonResponse(request, { error: "Checkout service unavailable" }, 502);
+      }
+    }
+
+    // 4b. Finish a pending checkout after Paystack returns, or when the buyer
+    // refreshes after a dropped callback. Idempotent by paystack reference.
+    if (url.pathname === "/api/checkout/complete" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY || !env.PAYSTACK_SECRET_KEY) {
+        return jsonResponse(request, { error: "Checkout service misconfigured" }, 500);
+      }
+
+      if (await tooManyRequests("checkout-complete", request, 30, 60)) {
+        return jsonResponse(request, { error: "Too many checkout attempts. Try again shortly." }, 429);
+      }
+
+      try {
+        const body = await request.json();
+        const reference = typeof body?.reference === "string" ? body.reference.trim() : "";
+        if (!isValidReference(reference)) {
+          return jsonResponse(request, { error: "Invalid payment reference" }, 400);
+        }
+
+        const pending = await loadPendingCheckout(env, reference);
+        if (!pending) {
+          return jsonResponse(request, { error: "Checkout session not found or expired" }, 404);
+        }
+        if (pending.status === "completed") {
+          return jsonResponse(request, pending.response || pendingCheckoutResponse(pending));
+        }
+
+        const verified = await verifyPaystackTransaction(
+          env.PAYSTACK_SECRET_KEY,
+          reference,
+          pending.amount_naira
+        );
+        if (!verified.verified) {
+          return jsonResponse(request, { error: verified.error || "Payment verification failed" }, 400);
+        }
+
+        const result = await finalizePendingCheckout(env, pending, {
+          transactionId: verified.transactionId || null
+        });
+        if (!result.ok) {
+          return jsonResponse(request, { error: result.error }, result.status || 500);
+        }
+        return jsonResponse(request, result.response);
+      } catch (err) {
+        console.error("checkout complete error:", err);
+        return jsonResponse(request, { error: "Checkout service unavailable" }, 502);
+      }
+    }
+
     // 4. Server-Authoritative Checkout: Price & Category Fee from DB, Verify Paystack, Create Order
     if (url.pathname === "/api/checkout" && request.method === "POST") {
       if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -1861,7 +2420,10 @@ export default {
 
   // Scheduled cron runs every hour if configured in wrangler.toml
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(runPiiRedaction(env));
+    ctx.waitUntil(Promise.all([
+      runPiiRedaction(env),
+      cleanupPendingCheckouts(env)
+    ]));
   }
 };
 

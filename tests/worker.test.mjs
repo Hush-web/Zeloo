@@ -38,6 +38,18 @@ async function sha256(text) {
   return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+async function hmacSha512(secret, text) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-512" },
+    false,
+    ["sign"]
+  );
+  const digest = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
 // Health and CORS
 let res = await call("/api/health");
 let body = await res.json();
@@ -425,6 +437,225 @@ await withFetch(
     body = await res.json();
     check("staging test checkout succeeds", res.status === 200 && body.ok === true, JSON.stringify(body));
     check("staging test checkout skips Paystack", paystackCalls === 0, `calls ${paystackCalls}`);
+  }
+);
+
+// Pending checkout init freezes the server quote and returns the reference
+// that the browser must pass to Paystack.
+let pendingInsert = null;
+await withFetch(
+  async (url, opts = {}) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([vendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("/rest/v1/orders?select=id&dispatch_status=eq.delivered")) return json([]);
+    if (s.includes("/rest/v1/zelo_delivery_credits")) return json([]);
+    if (s.includes("/rest/v1/zelo_pending_checkouts")) {
+      if (opts.method === "POST") {
+        pendingInsert = JSON.parse(opts.body);
+        return new Response(null, { status: 201 });
+      }
+      return json([]);
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout/init", {
+      method: "POST",
+      body: JSON.stringify(basePayload),
+      env
+    });
+    body = await res.json();
+    check(
+      "checkout init creates a pending checkout",
+      res.status === 200 &&
+        body.ok === true &&
+        /^ZLO-[A-Z0-9]+-[A-F0-9]+$/.test(body.reference || "") &&
+        pendingInsert?.reference === body.reference &&
+        pendingInsert?.vendor_id === "v1" &&
+        pendingInsert?.amount_naira === 1300 &&
+        pendingInsert?.payload?.totalAmount === 1300 &&
+        pendingInsert?.payload?.verifiedItems?.length === 1 &&
+        /^\d{6}$/.test(pendingInsert?.payload?.deliveryCode || ""),
+      JSON.stringify({ body, pendingInsert })
+    );
+  }
+);
+
+// If the pending-checkout table is unavailable, checkout still starts and the
+// browser falls back to /api/checkout.
+await withFetch(
+  async (url, opts = {}) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([vendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("/rest/v1/orders?select=id&dispatch_status=eq.delivered")) return json([]);
+    if (s.includes("/rest/v1/zelo_delivery_credits")) return json([]);
+    if (s.includes("/rest/v1/zelo_pending_checkouts") && opts.method === "POST") {
+      return json({ message: "relation does not exist" }, 404);
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout/init", {
+      method: "POST",
+      body: JSON.stringify(basePayload),
+      env
+    });
+    body = await res.json();
+    check(
+      "checkout init degrades safely before migration",
+      res.status === 200 && body.ok === true && body.pending === false && Boolean(body.reference),
+      JSON.stringify(body)
+    );
+  }
+);
+
+// Webhook signature and idempotent finalization.
+const webhookReference = "ZLO-WEBHOOK-1";
+const webhookEvent = {
+  event: "charge.success",
+  data: {
+    id: 12345,
+    status: "success",
+    reference: webhookReference,
+    amount: 130000,
+    currency: "NGN"
+  }
+};
+const webhookRaw = JSON.stringify(webhookEvent);
+
+res = await call("/api/paystack/webhook", {
+  method: "POST",
+  headers: { "Content-Type": "application/json", "x-paystack-signature": "bad" },
+  body: webhookRaw,
+  env
+});
+check("paystack webhook rejects a bad signature", res.status === 401, `status ${res.status}`);
+
+const webhookSignature = await hmacSha512(env.PAYSTACK_SECRET_KEY, webhookRaw);
+const pendingPayload = {
+  vendorId: "v1",
+  vendorName: "Store",
+  customerName: "Ada",
+  customerPhone: "08012345678",
+  deliveryZone: "Ado Ekiti • Campus",
+  deliveryAddress: "Hostel A",
+  riderNote: "",
+  sellerNote: "",
+  isGift: false,
+  recipientName: "",
+  recipientPhone: "",
+  giftMessage: "",
+  emailHash: await sha256("ada@example.com"),
+  phoneHash: await sha256("08012345678"),
+  discountNaira: 0,
+  totalAmount: 1300,
+  subtotal: 1000,
+  deliveryFee: 0,
+  vendorCommissionNaira: 150,
+  vendorPayoutNaira: 850,
+  courierName: "Standard Bike Dispatch (Ado Ekiti • Campus)",
+  verifiedItems: [{ id: "p1", name: "Rice", price: 1000, qty: 1 }],
+  validReferralCode: "",
+  groupCartId: null,
+  groupBreakdown: null,
+  creditId: null,
+  orderCode: "ZLO-123456",
+  deliveryCode: "654321",
+  giftTrackToken: "",
+  loyalty: { deliveredCount: 0, nextRewardIn: 5, rewardNaira: 400 }
+};
+const pendingRow = {
+  reference: webhookReference,
+  vendor_id: "v1",
+  amount_naira: 1300,
+  status: "pending",
+  payload: pendingPayload,
+  response: null,
+  order_code: null
+};
+
+let webhookRpcBody = null;
+let completedPendingPatch = null;
+await withFetch(
+  async (url, opts = {}) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/zelo_pending_checkouts?reference=")) {
+      if (opts.method === "PATCH") {
+        completedPendingPatch = JSON.parse(opts.body);
+        return new Response(null, { status: 204 });
+      }
+      return json([pendingRow]);
+    }
+    if (s.includes("/rest/v1/orders?paystack_ref=")) {
+      if (opts.method === "PATCH") return new Response(null, { status: 204 });
+      return json([]);
+    }
+    if (s.includes("/rpc/create_zelo_order")) {
+      webhookRpcBody = JSON.parse(opts.body);
+      return json({});
+    }
+    if (s.includes("/rest/v1/zelo_referral_codes")) {
+      if (opts.method === "POST") return new Response(null, { status: 201 });
+      return json([]);
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/paystack/webhook", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-paystack-signature": webhookSignature
+      },
+      body: webhookRaw,
+      env
+    });
+    body = await res.json();
+    check(
+      "paystack webhook finalizes a pending checkout",
+      res.status === 200 &&
+        body.matched === true &&
+        webhookRpcBody?.p_paystack_ref === webhookReference &&
+        webhookRpcBody?.p_total_amount === 1300 &&
+        webhookRpcBody?.p_delivery_code === await sha256("654321") &&
+        completedPendingPatch?.status === "completed" &&
+        completedPendingPatch?.order_code === "ZLO-123456" &&
+        completedPendingPatch?.response?.deliveryCode === "654321" &&
+        completedPendingPatch?.paystack_transaction_id === 12345,
+      JSON.stringify({ body, webhookRpcBody, completedPendingPatch })
+    );
+  }
+);
+
+// A completed pending checkout can be fetched again without another Paystack call.
+const completedReference = "ZLO-COMPLETE-1";
+await withFetch(
+  async (url) => {
+    if (String(url).includes("/rest/v1/zelo_pending_checkouts?reference=")) {
+      return json([{
+        reference: completedReference,
+        status: "completed",
+        response: { ok: true, orderCode: "ZLO-999999", deliveryCode: "111111" }
+      }]);
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout/complete", {
+      method: "POST",
+      body: JSON.stringify({ reference: completedReference }),
+      env
+    });
+    body = await res.json();
+    check(
+      "completed checkout is idempotent",
+      res.status === 200 &&
+        body.orderCode === "ZLO-999999" &&
+        body.deliveryCode === "111111",
+      JSON.stringify(body)
+    );
   }
 );
 

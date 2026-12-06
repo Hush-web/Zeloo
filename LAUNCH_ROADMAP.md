@@ -1,6 +1,6 @@
 # Zelo Launch Roadmap
 
-Last updated: 2026-12-05
+Last updated: 2026-12-06
 
 This is the practical path from the current staging/test build to a public launch. Work through the phases in order. Do not skip Phase 1 and Phase 2 if real money is involved.
 
@@ -18,6 +18,9 @@ Verified live:
 - [x] Custom delivery-code modal replaces native browser prompt
 - [x] Buyer "Note to Seller" field exists on checkout
 - [x] Seller notes display on vendor/admin order cards
+- [x] Gift, loyalty/referral, reorder, saved-landmark, and group-cart features are live
+- [x] `20261210_retention_gifting_features.sql` is applied
+- [x] Signed Paystack webhook and crash-safe pending checkout are implemented in code
 
 Still staging/test:
 
@@ -28,7 +31,8 @@ Still staging/test:
 - [ ] Legal/compliance pages are missing
 - [ ] Vendor KYC/bank-name verification is manual/not enforced
 - [ ] Admin MFA is not enabled
-- [ ] Paystack webhook/server-side initialization is not implemented
+- [ ] `20261211_pending_checkouts.sql` must be applied
+- [ ] Paystack webhook URL must be registered in the Paystack dashboard
 - [ ] `20261209_order_seller_note.sql` must be confirmed applied
 - [ ] Existing vendors may still only have `payout_acct_last4`, not the full account number
 
@@ -46,6 +50,8 @@ Do this first. These are small tasks but they directly affect what users see.
   - [ ] `20261207_vendor_status_and_payout_privacy.sql`
   - [ ] `20261208_restore_vendor_rls_owner_grant.sql`
   - [ ] `20261209_order_seller_note.sql`
+  - [ ] `20261210_retention_gifting_features.sql`
+  - [ ] `20261211_pending_checkouts.sql`
 - [ ] Verify `orders.seller_note` exists:
 
 ```sql
@@ -164,18 +170,20 @@ If launching with automated Paystack settlement:
 
 ### 2.4 Payment reliability
 
-Current flow verifies the Paystack reference server-side after the browser callback. For launch at low volume this can work, but it is a risk.
+The checkout now creates a pending record before the Paystack modal opens, uses a server-generated reference and amount, and finalizes through a signed webhook or the browser callback. The webhook is the recovery path when the callback is lost.
 
 Before meaningful volume:
 
-- [ ] Create the order before payment or mark it pending.
-- [ ] Initialize Paystack server-side from the Worker.
-- [ ] Add a Paystack webhook as the source of truth.
-- [ ] Make webhook handling idempotent and replay-safe.
+- [x] Create a pending checkout before payment.
+- [x] Add a signed Paystack webhook as the recovery source of truth.
+- [x] Make webhook and callback finalization idempotent by reference.
+- [ ] Register `https://zelo-api.zellong.workers.dev/api/paystack/webhook` in the Paystack dashboard.
+- [ ] Apply `20261211_pending_checkouts.sql`.
+- [ ] Initialize Paystack server-side from the Worker (the current modal still uses the public key + server reference).
 - [ ] Add refund and chargeback procedures.
-- [ ] Test a failed payment, abandoned payment, duplicate callback, and successful payment.
+- [ ] Test a failed payment, abandoned payment, duplicate webhook, duplicate callback, and successful payment in test mode.
 
-Done when: one real live transaction completes end-to-end, the order is recorded once, the vendor payable is correct, and the admin can reconcile it.
+Done when: one live transaction completes end-to-end, the order is recorded once, the vendor payable is correct, and the admin can reconcile it.
 
 ## Phase 3: Trust, Safety, and Compliance
 

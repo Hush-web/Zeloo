@@ -133,6 +133,29 @@ else
   fi
 fi
 
+# --- Worker: pending checkout + webhook ------------------------------------
+bold "4b. Pending checkout and Paystack webhook"
+req POST "$WORKER_URL/api/checkout/init" '{}' "Origin: $ORIGIN"
+if [ "$HTTP_CODE" = "400" ] && body_has 'Missing or invalid'; then
+  ok "checkout init rejects missing fields (HTTP 400)"
+else
+  bad "unexpected checkout init response (HTTP $HTTP_CODE)" "$(cat "$TMP/body")"
+fi
+
+req POST "$WORKER_URL/api/checkout/complete" '{"reference":"BAD"}' "Origin: $ORIGIN"
+if [ "$HTTP_CODE" = "400" ] && body_has 'Invalid payment reference'; then
+  ok "checkout complete rejects an invalid reference (HTTP 400)"
+else
+  bad "unexpected checkout complete response (HTTP $HTTP_CODE)" "$(cat "$TMP/body")"
+fi
+
+req POST "$WORKER_URL/api/paystack/webhook" '{}' "Origin: $ORIGIN"
+if [ "$HTTP_CODE" = "401" ] && body_has 'Invalid webhook signature'; then
+  ok "paystack webhook rejects an unsigned request (HTTP 401)"
+else
+  bad "paystack webhook is not signature-protected (HTTP $HTTP_CODE)" "$(cat "$TMP/body")"
+fi
+
 # --- Worker: protected routes ----------------------------------------------
 bold "5. Protected routes require bearer token"
 req POST "$WORKER_URL/api/verify-payment" '{"reference":"PSK_FAKE_999999","expectedAmountNaira":1000}' "Origin: $ORIGIN"
@@ -204,12 +227,24 @@ else
   bad "admin_users readable by anon key (RLS gap?)" "$(cat "$TMP/body")"
 fi
 
+req GET "$SB_URL/rest/v1/zelo_pending_checkouts?select=reference&limit=5" "" \
+  "apikey: $SB_ANON_KEY" "Authorization: Bearer $SB_ANON_KEY"
+if [ "$HTTP_CODE" = "404" ]; then
+  warn "pending checkout table not found; apply 20261211_pending_checkouts.sql"
+elif [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ] || { [ "$HTTP_CODE" = "200" ] && { body_has '^\[\]$'; }; }; then
+  ok "pending checkouts are not readable by anon"
+else
+  bad "pending checkouts readable by anon key (RLS gap?)" "$(cat "$TMP/body")"
+fi
+
 # --- Supabase: tracking RPC ------------------------------------------------
 bold "8. track_zelo_order RPC"
 req POST "$SB_URL/rest/v1/rpc/track_zelo_order" '{"p_order_code":"ZLO-0000","p_buyer_email_hash":"test"}' \
   "apikey: $SB_ANON_KEY" "Authorization: Bearer $SB_ANON_KEY"
 if [ "$HTTP_CODE" = "200" ] && body_has '^\[\]$'; then
   ok "dummy lookup returns empty list"
+elif { [ "$HTTP_CODE" = "401" ] || [ "$HTTP_CODE" = "403" ]; } && body_has 'permission denied'; then
+  ok "tracking RPC is service-role only"
 else
   warn "unexpected tracking response (HTTP $HTTP_CODE)" "$(cat "$TMP/body")"
 fi

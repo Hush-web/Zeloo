@@ -1193,32 +1193,51 @@ async function triggerPaystack() {
   const quote = getCourierQuote();
   let onlinePayNaira = sub + quote.fee + PLATFORM_FEE_NAIRA;
   const orderItems = cart.map(i => ({ id: i.id, qty: i.qty }));
+  const workerUrl = (cfg.WORKER_URL || "").replace(/\/+$/, "");
+  const checkoutBody = {
+    vendorId,
+    customerName: name,
+    customerPhone: phone,
+    customerEmail: email,
+    deliveryZone: zone,
+    deliveryAddress: addr,
+    riderNote: note,
+    sellerNote,
+    courierTier: tier,
+    items: orderItems,
+    groupCartToken: groupCartToken || "",
+    referralCode: activeReferralCode || "",
+    isGift,
+    recipientName,
+    recipientPhone,
+    giftMessage
+  };
 
-  const submitVerifiedOrder = async (reference) => {
-    const workerUrl = (cfg.WORKER_URL || "").replace(/\/+$/, "");
+  const completePendingOrder = async (reference) => {
+    if (!workerUrl) throw new Error("Checkout service is not configured");
+    const res = await fetch(`${workerUrl}/api/checkout/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reference })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 404) {
+      // Pending checkouts are not available yet (migration not applied or the
+      // row expired). Fall back to the legacy post-payment checkout path.
+      return submitLegacyOrder(reference);
+    }
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Checkout failed (${res.status})`);
+    }
+    return data;
+  };
+
+  const submitLegacyOrder = async (reference) => {
     if (!workerUrl) throw new Error("Checkout service is not configured");
     const res = await fetch(`${workerUrl}/api/checkout`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        reference,
-        vendorId,
-        customerName: name,
-        customerPhone: phone,
-        customerEmail: email,
-        deliveryZone: zone,
-        deliveryAddress: addr,
-        riderNote: note,
-        sellerNote,
-        courierTier: tier,
-        items: orderItems,
-        groupCartToken: groupCartToken || "",
-        referralCode: activeReferralCode || "",
-        isGift,
-        recipientName,
-        recipientPhone,
-        giftMessage
-      })
+      body: JSON.stringify({ reference, ...checkoutBody })
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
@@ -1388,21 +1407,44 @@ async function triggerPaystack() {
 
   const pk = cfg.PAYSTACK_PUBLIC_KEY || "";
   if (window.PaystackPop && pk.startsWith("pk_") && !pk.includes("YOUR_PAYSTACK")) {
+    let pendingCheckout;
+    try {
+      if (!workerUrl) throw new Error("Checkout service is not configured");
+      const initRes = await fetch(`${workerUrl}/api/checkout/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(checkoutBody)
+      });
+      const initData = await initRes.json().catch(() => ({}));
+      if (!initRes.ok || !initData.ok || !initData.reference) {
+        throw new Error(initData.error || `Checkout could not start (${initRes.status})`);
+      }
+      pendingCheckout = initData;
+    } catch (err) {
+      console.error("Checkout init failed:", err);
+      showToast(friendlyError(err, "Checkout could not start. You have not been charged."), "error", 8000);
+      return;
+    }
+
+    const payAmount = Math.max(100, Number(pendingCheckout.amountNaira) * 100);
+    setText("payTotal", Number(pendingCheckout.amountNaira).toLocaleString());
+    setText("btnPayTotal", Number(pendingCheckout.amountNaira).toLocaleString());
+
     const handler = PaystackPop.setup({
       key: pk,
       email: email,
-      amount: Math.max(100, onlinePayNaira * 100),
+      amount: payAmount,
       currency: "NGN",
-      ref: `ZLO-${Date.now()}`,
+      ref: pendingCheckout.reference,
       callback: (res) => {
         (async () => {
           try {
-            const order = await submitVerifiedOrder(res.reference);
+            const order = await completePendingOrder(res.reference || pendingCheckout.reference);
             finalizeOrder(order);
           } catch (err) {
             console.error("Checkout error:", err);
             const reason = friendlyError(err, "Payment received, but the order could not be created.");
-            showToast(`${reason}\n\nReference: ${res.reference}\nPlease contact support with this reference.`, "error", 8000);
+            showToast(`${reason}\n\nReference: ${res.reference || pendingCheckout.reference}\nPlease contact support with this reference.`, "error", 8000);
           }
         })();
       },
@@ -1417,7 +1459,7 @@ async function triggerPaystack() {
     });
     if (proceed) {
       try {
-        const order = await submitVerifiedOrder("PSK_TEST_" + Date.now());
+        const order = await submitLegacyOrder("PSK_TEST_" + Date.now());
         finalizeOrder(order);
       } catch (err) {
         showToast(friendlyError(err, "Test checkout failed. Please try again."), "error");

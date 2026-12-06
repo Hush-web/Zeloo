@@ -2,7 +2,7 @@ name = "zelo-api"
 main = "worker.js"
 compatibility_date = "2026-12-02"
 
-# Hourly PII redaction (handled by the `scheduled` export in worker.js)
+# Hourly PII redaction and expired pending-checkout cleanup
 [triggers]
 crons = ["0 * * * *"]
 
