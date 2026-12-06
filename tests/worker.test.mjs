@@ -528,6 +528,9 @@ const webhookRaw = JSON.stringify(webhookEvent);
 res = await call("/api/paystack/webhook", { env });
 check("paystack webhook health probe returns 200", res.status === 200, `status ${res.status}`);
 
+res = await call("/api/paystack/webhook", { method: "HEAD", env });
+check("paystack webhook HEAD probe returns 200", res.status === 200, `status ${res.status}`);
+
 res = await call("/api/paystack/webhook", {
   method: "POST",
   headers: { "Content-Type": "application/json", "x-paystack-signature": "bad" },

@@ -1214,9 +1214,19 @@ export default {
       return jsonResponse(request, { status: "ok" });
     }
 
-    // A harmless health probe for dashboard URL validation and uptime checks.
+    // Harmless probes for dashboard URL validation and uptime checks.
     if (url.pathname === "/api/paystack/webhook" && request.method === "GET") {
       return jsonResponse(request, { status: "ok" });
+    }
+    if (url.pathname === "/api/paystack/webhook" && request.method === "HEAD") {
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+          ...getCorsHeaders(request)
+        }
+      });
     }
 
     // Signed Paystack webhook. Verify against the raw body before parsing.
