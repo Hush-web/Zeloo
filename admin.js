@@ -35,6 +35,7 @@ const VIEW_META = {
 
 const ORDER_COLUMNS = "id,vendor_id,order_code,dispatch_status,items,delivery_zone,courier_name,subtotal,total_amount,delivery_fee,buyer_name,buyer_phone,delivery_address,delivery_note,rider_info,pii_redacted,delivery_code_verified,created_at";
 const SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone,rider_payout_status,rider_payout_date";
+const RETENTION_COLUMNS = "is_gift,recipient_name,recipient_phone,gift_message,loyalty_discount_naira,group_breakdown";
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
 let allOrders = [];
@@ -484,6 +485,7 @@ function renderOrders() {
               </div>
               <div class="order-badges">
                 ${statusPill(formatStatus(dispatchStatus), dispatchStatusClass(dispatchStatus))}
+                ${order.is_gift ? statusPill("Gift Drop", "ok") : ""}
                 ${codeBadge}
               </div>
             </div>
@@ -510,6 +512,19 @@ function renderOrders() {
               <span>Vendor payable <strong>${formatMoney(orderVendorPayable(order))}</strong></span>
               <span>Rider fee <strong>${formatMoney(order.delivery_fee)}</strong></span>
             </div>
+            ${order.is_gift ? `
+              <div class="order-note" style="background:#F0FDF4;border-color:#BBF7D0;color:#166534;">
+                <strong>🎁 Gift Drop:</strong> ${escapeHtml(order.recipient_name || "Recipient")}${order.recipient_phone ? ` · ${escapeHtml(order.recipient_phone)}` : ""}${order.gift_message ? ` — “${escapeHtml(order.gift_message)}”` : ""}
+              </div>
+            ` : ""}
+            ${Array.isArray(order.group_breakdown) && order.group_breakdown.length ? `
+              <div class="order-note" style="background:#ECFDF5;border-color:#A7F3D0;color:#065F46;">
+                <strong>👥 Group order breakdown</strong>
+                ${order.group_breakdown.map(person => `
+                  <div style="margin-top:4px;"><strong>${escapeHtml(person.name || "Guest")}</strong>: ${(person.items || []).map(item => `${escapeHtml(item.qty)}× ${escapeHtml(item.name)}${item.sellerNote ? ` (${escapeHtml(item.sellerNote)})` : ""}`).join(", ")}</div>
+                `).join("")}
+              </div>
+            ` : ""}
             ${order.seller_note ? `
               <div class="order-note">
                 <strong>Note to seller:</strong> ${escapeHtml(order.seller_note)}
@@ -1377,8 +1392,10 @@ async function checkAdmin(user) {
 
 async function fetchAdminOrders() {
   const attempts = [
+    `${ORDER_COLUMNS},${SETTLEMENT_COLUMNS},seller_note,${RETENTION_COLUMNS}`,
     `${ORDER_COLUMNS},${SETTLEMENT_COLUMNS},seller_note`,
     `${ORDER_COLUMNS},${SETTLEMENT_COLUMNS}`,
+    `${ORDER_COLUMNS},seller_note,${RETENTION_COLUMNS}`,
     `${ORDER_COLUMNS},seller_note`,
     ORDER_COLUMNS
   ];

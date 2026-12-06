@@ -6,10 +6,10 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://js.paystack.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api.paystack.co; frame-src https://js.paystack.co https://checkout.paystack.com; form-action 'self';">
   <meta name="color-scheme" content="light">
   <title>Zelo — Food & Essentials</title>
-  <link rel="stylesheet" href="ui.css" />
+  <link rel="stylesheet" href="/ui.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="https://js.paystack.co/v1/inline.js"></script>
-  <script src="config.js"></script>
+  <script src="/config.js"></script>
   <style>
     :root {
       --bg: #FBF9F5;
@@ -126,14 +126,33 @@
     .empty-state { text-align: center; padding: 28px 16px; color: var(--muted); font-size: 13px; }
     .footer { text-align: center; font-size: 12px; color: var(--muted); padding: 28px 18px 16px; }
     .footer a { color: var(--navy); font-weight: 700; text-decoration: none; }
+
+    /* Retention & gifting */
+    .toggle-row { display: flex; align-items: center; gap: 10px; background: #F0FDF4; border: 1px solid #BBF7D0; color: #166534; border-radius: 12px; padding: 11px 13px; font-size: 13px; font-weight: 700; margin: 12px 0 4px; }
+    .toggle-row input { width: 18px; height: 18px; accent-color: var(--emerald); }
+    .gift-box { border: 1px dashed #86EFAC; background: #F0FDF4; border-radius: 14px; padding: 4px 12px 10px; margin-bottom: 4px; }
+    .loyalty-box { background: #FFFBEB; border: 1px solid #FDE68A; border-radius: 14px; padding: 12px; margin: 12px 0; font-size: 12px; color: #78350F; }
+    .loyalty-progress { height: 7px; border-radius: 99px; background: #FEF3C7; overflow: hidden; margin-top: 8px; }
+    .loyalty-progress > span { display: block; height: 100%; background: var(--emerald); border-radius: 99px; transition: width .25s ease; }
+    .discount-line { color: var(--emerald); font-weight: 800; }
+    .mini-btn { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 8px 11px; font-size: 12px; font-weight: 700; color: var(--navy); cursor: pointer; }
+    .mini-btn.emerald { background: var(--emerald); border-color: var(--emerald); color: #fff; }
+    .group-banner { background: #ECFDF5; border: 1px solid #A7F3D0; border-radius: 16px; padding: 13px; margin: 12px 18px 0; font-size: 12px; color: #065F46; }
+    .group-banner input { width: 100%; border: 1px solid #A7F3D0; background: #fff; border-radius: 10px; padding: 9px 11px; font-size: 13px; margin-top: 6px; outline: none; }
+    .group-members { margin-top: 8px; font-size: 11px; color: #047857; }
+    .order-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 14px; margin-bottom: 12px; }
+    .order-card-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+    .order-actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
+    .gift-share { background: #F0FDF4; border: 1px dashed #86EFAC; border-radius: 12px; padding: 10px; margin-top: 10px; font-size: 12px; color: #166534; }
   </style>
 </head>
 <body>
   <header class="nav container">
     <div class="logo" data-view="homeView">Zelo<span class="logo-dot"></span></div>
     <div class="nav-links">
-      <span data-view="trackView">Track Order</span>
-      <a class="nav-pill" href="vendor.html">Become a Vendor</a>
+      <span data-view="ordersView">My Orders</span>
+      <span data-view="trackView">Track</span>
+      <a class="nav-pill" href="/vendor.html">Vendor</a>
     </div>
   </header>
 
@@ -164,9 +183,12 @@
   </div>
 
   <div id="storeView" class="container view-pane" style="display:none;">
-    <div style="padding:14px 18px 0; display:flex; justify-content:space-between; align-items:center;">
+    <div style="padding:14px 18px 0; display:flex; justify-content:space-between; align-items:center; gap:8px;">
       <button type="button" class="zone-pill" data-view="homeView">← Back to Zelo</button>
-      <button type="button" class="zone-pill" id="shareStoreBtn">🔗 Share Store</button>
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="zone-pill" id="startGroupBtn">👥 Group Order</button>
+        <button type="button" class="zone-pill" id="shareStoreBtn">🔗 Share</button>
+      </div>
     </div>
     <div class="store-hero">
       <div class="store-circle" id="stInitial">Z</div>
@@ -187,6 +209,17 @@
           <div class="stat-lbl">3rd-Party Fee</div>
         </div>
       </div>
+    </div>
+
+    <div class="group-banner" id="groupBanner" style="display:none;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <strong>👥 Group Order</strong>
+        <button type="button" class="mini-btn" id="shareGroupBtn">Copy link</button>
+      </div>
+      <div style="margin-top:4px;">Add your items with your name. The organiser pays once at checkout.</div>
+      <input type="text" id="groupMemberName" maxlength="60" placeholder="Your name (shown to the vendor)">
+      <input type="text" id="groupNote" maxlength="200" placeholder="Your note to seller (optional)">
+      <div class="group-members" id="groupMembers"></div>
     </div>
 
     <div class="sec-head">
@@ -218,9 +251,20 @@
     </div>
   </div>
 
+  <div id="ordersView" class="container view-pane" style="display:none;">
+    <div class="panel">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+        <h2 style="font-family:Georgia,serif;font-size:24px;">My Orders</h2>
+        <button type="button" class="zone-pill" data-view="homeView">← Shop</button>
+      </div>
+      <div id="perksCard"></div>
+      <div id="ordersList"></div>
+    </div>
+  </div>
+
   <footer class="footer container">
     Zelo • Local Commerce & Vendor Storefronts<br>
-    <div style="margin-top:6px;">Own a kitchen, pharmacy, or store? <a href="vendor.html">Become a Vendor →</a></div>
+    <div style="margin-top:6px;">Own a kitchen, pharmacy, or store? <a href="/vendor.html">Become a Vendor →</a></div>
   </footer>
 
   <div class="cart-float" id="cartFloat">
@@ -245,7 +289,21 @@
         <button type="button" class="del-btn" id="clearCartBtn">Clear entire bag</button>
       </div>
 
-      <label class="form-lbl">Recipient Name *</label>
+      <label class="toggle-row">
+        <input type="checkbox" id="giftToggle">
+        <span>Send as a Gift / Meal Drop</span>
+      </label>
+      <div class="gift-box" id="giftFields" style="display:none;">
+        <label class="form-lbl">Recipient Name *</label>
+        <input type="text" id="recipientName" class="field" placeholder="Who receives the meal?">
+        <label class="form-lbl">Recipient Phone *</label>
+        <input type="tel" id="recipientPhone" class="field" placeholder="For the rider to call">
+        <label class="form-lbl">Gift Message (Optional)</label>
+        <textarea id="giftMessage" class="field" rows="2" maxlength="240" placeholder="Enjoy your meal!"></textarea>
+        <div class="field-meta"><span>We will create a private gift tracking link</span><span id="giftMessageCount">0/240</span></div>
+      </div>
+
+      <label class="form-lbl">Your Name *</label>
       <input type="text" id="custName" class="field" placeholder="e.g. Tunde Adeyemi">
 
       <label class="form-lbl">Phone (For Rider Call) *</label>
@@ -290,6 +348,12 @@
 
       <label class="form-lbl">Exact Street, Hostel, or Landmark *</label>
       <input type="text" id="addrField" class="field" placeholder="e.g. Block B, Room 14, Satellite Hostel">
+      <div style="display:flex;gap:7px;margin-top:6px;">
+        <select id="landmarkSelect" class="field" style="flex:1;padding:9px 11px;">
+          <option value="">Saved landmarks</option>
+        </select>
+        <button type="button" class="mini-btn" id="saveLandmarkBtn">Save</button>
+      </div>
 
       <label class="form-lbl">Rider Note (Optional)</label>
       <input type="text" id="noteField" class="field" placeholder="e.g. Call when at the main gate">
@@ -301,18 +365,25 @@
         <span id="sellerNoteCount">0/200</span>
       </div>
 
+      <div class="loyalty-box" id="loyaltyBox">
+        <strong>Zelo Rewards</strong>
+        <div id="loyaltyText" style="margin-top:4px;">Complete 5 delivered orders to unlock ₦400 off delivery.</div>
+        <div class="loyalty-progress"><span id="loyaltyBar" style="width:0%;"></span></div>
+      </div>
+
       <div class="summary-box">
         <div class="sum-line"><span>Items Subtotal</span><span>₦<span id="subTotal">0</span></span></div>
         <div class="sum-line"><span>Delivery Fee</span><span id="delFeeText">₦0</span></div>
+        <div class="sum-line discount-line" id="discountRow" style="display:none;"><span>Rewards discount</span><span>-₦<span id="discountText">0</span></span></div>
         <div class="sum-line"><span>Platform Service Fee</span><span id="platFeeText">₦0</span></div>
         <div class="sum-total"><span>Total</span><span>₦<span id="payTotal">0</span></span></div>
       </div>
 
       <button type="button" class="checkout-btn" id="paystackBtn">Pay ₦<span id="btnPayTotal">0</span> Once with Paystack</button>
-
+    </div>
   </div>
 
-  <script src="ui.js"></script>
-  <script src="app.js"></script>
+  <script src="/ui.js"></script>
+  <script src="/app.js"></script>
 </body>
 </html>

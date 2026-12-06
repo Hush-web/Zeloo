@@ -408,6 +408,51 @@ await withFetch(
   }
 );
 
+// Retention, gifting, referrals, and group carts
+res = await call("/api/gift-track", { method: "POST", body: "{}", env });
+check("gift track missing token -> 400", res.status === 400, `status ${res.status}`);
+
+res = await call("/api/buyer/perks", { method: "POST", body: "{}", env });
+check("buyer perks missing identity -> 400", res.status === 400, `status ${res.status}`);
+
+res = await call("/api/group-cart", { method: "POST", body: "{}", env });
+check("group cart create missing vendor -> 400", res.status === 400, `status ${res.status}`);
+
+res = await call("/api/group-cart/items", { method: "POST", body: JSON.stringify({ token: "bad", productId: "p1" }), env });
+check("group cart item invalid token -> 404", res.status === 404, `status ${res.status}`);
+
+res = await call("/api/checkout", {
+  method: "POST",
+  body: JSON.stringify({ ...basePayload, isGift: true, recipientName: "", recipientPhone: "" }),
+  env
+});
+check("gift checkout requires recipient -> 400", res.status === 400, `status ${res.status}`);
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/orders?gift_track_token=")) {
+      return json([{ order_code: "ZLO-555555", vendor_id: "v1", dispatch_status: "in_transit", items: [{ name: "Rice", qty: 1, price: 1000 }], delivery_zone: "Ado Ekiti • Campus", courier_name: "Express", recipient_name: "Ada", gift_message: "Enjoy", created_at: "2026-12-06T00:00:00Z", delivered_at: null }]);
+    }
+    if (s.includes("/rest/v1/vendors")) return json([{ name: "Store" }]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/gift-track", { method: "POST", body: JSON.stringify({ giftToken: "a".repeat(48) }), env });
+    body = await res.json();
+    check(
+      "gift track returns recipient-safe order",
+      res.status === 200 &&
+        body.order_code === "ZLO-555555" &&
+        body.recipient_name === "Ada" &&
+        body.items?.[0]?.name === "Rice" &&
+        !("total_amount" in body) &&
+        !("buyer_email_hash" in body),
+      JSON.stringify(body)
+    );
+  }
+);
+
 // Delivery verification
 const orderRow = { id: "order-1", vendor_id: "v1", delivery_code: "1234", delivery_code_verified: false };
 let deliveryPatchBody = null;
@@ -437,6 +482,27 @@ await withFetch(deliveryStubs(), async () => {
   body = await res.json();
   check("verify-delivery accepts legacy plaintext code", res.status === 200 && body.ok === true, `status ${res.status} ${JSON.stringify(body)}`);
 });
+
+await withFetch(
+  async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes("/auth/v1/user")) return json({ id: "user-1", email: "vendor@example.com" });
+    if (u.includes("/rest/v1/admin_users")) return json([]);
+    if (u.includes("/rest/v1/vendors")) return json([{ id: "v1" }]);
+    if (u.includes("/rest/v1/orders") && (opts.method || "GET") === "PATCH") {
+      return new Response(null, { status: 204 });
+    }
+    if (u.includes("/rest/v1/orders") && u.includes("buyer_phone_hash")) {
+      return json({ message: "column buyer_phone_hash does not exist" }, 400);
+    }
+    if (u.includes("/rest/v1/orders")) return json([orderRow]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/verify-delivery", { method: "POST", headers: authHeaders, body: JSON.stringify({ orderId: "order-1", code: "1234" }), env });
+    check("verify-delivery works before retention migration", res.status === 200, `status ${res.status}`);
+  }
+);
 
 const hashedCode = "123456";
 const hashedRow = { id: "order-h", vendor_id: "v1", delivery_code: await sha256(hashedCode), delivery_code_verified: false };

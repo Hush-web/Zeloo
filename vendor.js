@@ -724,7 +724,21 @@ function renderMyOrders() {
         Your payout: <strong>₦${orderVendorPayable(o).toLocaleString()}</strong>
         ${vendorSettlementReady ? ` · ${escapeHtml((o.payout_status || "pending").replaceAll("_", " "))}` : ""}
       </div>
+      ${o.is_gift ? `
+        <div style="background:#F0FDF4;border:1px solid #BBF7D0;color:#166534;padding:9px 11px;border-radius:12px;font-size:12px;margin-bottom:8px;">
+          🎁 <strong>Gift Drop</strong> for ${escapeHtml(o.recipient_name || o.buyer_name || "recipient")}${o.recipient_phone ? ` · ${escapeHtml(o.recipient_phone)}` : ""}
+          ${o.gift_message ? `<div style="margin-top:4px;">“${escapeHtml(o.gift_message)}”</div>` : ""}
+        </div>
+      ` : ""}
       <div style="font-size:13px;margin-bottom:8px;">${itemsText}</div>
+      ${Array.isArray(o.group_breakdown) && o.group_breakdown.length ? `
+        <div style="background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
+          <strong>👥 Group order breakdown</strong>
+          ${o.group_breakdown.map(person => `
+            <div style="margin-top:6px;"><strong>${escapeHtml(person.name || "Guest")}</strong>: ${(person.items || []).map(item => `${escapeHtml(item.qty)}× ${escapeHtml(item.name)}${item.sellerNote ? ` (${escapeHtml(item.sellerNote)})` : ""}`).join(", ")}</div>
+          `).join("")}
+        </div>
+      ` : ""}
       <div style="background:var(--bg);padding:10px;border-radius:12px;font-size:12px;margin-bottom:10px;">
         ${contactBlock}
       </div>
@@ -757,9 +771,12 @@ async function loadMyOrders() {
   if (!myVendor) return;
   const baseColumns = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
   const settlementColumns = "vendor_commission,vendor_payable,payout_status,payout_date";
+  const retentionColumns = "is_gift,recipient_name,recipient_phone,gift_message,loyalty_discount_naira,group_breakdown";
   const attempts = [
+    `${baseColumns},rider_name,rider_phone,${settlementColumns},seller_note,${retentionColumns}`,
     `${baseColumns},rider_name,rider_phone,${settlementColumns},seller_note`,
     `${baseColumns},rider_name,rider_phone,${settlementColumns}`,
+    `${baseColumns},seller_note,${retentionColumns}`,
     `${baseColumns},seller_note`,
     baseColumns
   ];

@@ -4,6 +4,9 @@ const ALLOWED_ORIGINS = new Set([
 ]);
 
 const PLATFORM_FEE_NAIRA = 300;
+const LOYALTY_DELIVERY_DISCOUNT_NAIRA = 400;
+const REFERRAL_DELIVERY_DISCOUNT_NAIRA = 400;
+const LOYALTY_ORDER_INTERVAL = 5;
 const FOOD_CATEGORY_RE = /\b(food|meal|restaurant|kitchen|shawarma|snack|bakery)\b/i;
 const DEFAULT_VENDOR_DELIVERY_FEE_NAIRA = 1000;
 
@@ -22,6 +25,7 @@ const ADMIN_ORDER_SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_
 const VENDOR_ORDER_BASE_COLUMNS = "id,order_code,vendor_id,dispatch_status,items,subtotal,total_amount,delivery_fee,courier_name,rider_info,delivery_code_verified,buyer_name,buyer_phone,delivery_zone,delivery_address,delivery_note,pii_redacted,created_at";
 const VENDOR_ORDER_SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone";
 const ORDER_NOTE_COLUMNS = "seller_note";
+const RETENTION_ORDER_COLUMNS = "is_gift,recipient_name,recipient_phone,gift_message,loyalty_discount_naira,group_breakdown";
 
 function getVendorFeeRate(category) {
   const c = String(category || "").trim().toLowerCase();
@@ -157,6 +161,10 @@ async function fetchPublicListings(env) {
 
 async function fetchOrdersSnapshot(env, baseColumns, settlementColumns, filter = "") {
   const attempts = [
+    { columns: `${baseColumns},${settlementColumns},${ORDER_NOTE_COLUMNS},${RETENTION_ORDER_COLUMNS}`, settlementReady: true },
+    { columns: `${baseColumns},${settlementColumns},${RETENTION_ORDER_COLUMNS}`, settlementReady: true },
+    { columns: `${baseColumns},${ORDER_NOTE_COLUMNS},${RETENTION_ORDER_COLUMNS}`, settlementReady: false },
+    { columns: `${baseColumns},${RETENTION_ORDER_COLUMNS}`, settlementReady: false },
     { columns: `${baseColumns},${settlementColumns},${ORDER_NOTE_COLUMNS}`, settlementReady: true },
     { columns: `${baseColumns},${settlementColumns}`, settlementReady: true },
     { columns: `${baseColumns},${ORDER_NOTE_COLUMNS}`, settlementReady: false },
@@ -291,6 +299,264 @@ async function sha256Hex(text) {
   return Array.from(new Uint8Array(hash))
     .map(b => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+async function sha256Phone(phone) {
+  let digits = String(phone || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("234") && digits.length >= 13) digits = `0${digits.slice(3)}`;
+  return sha256Hex(digits);
+}
+
+function randomHexToken(byteLength = 24) {
+  const bytes = new Uint8Array(byteLength);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function normalizeReferralCode(value) {
+  const code = String(value || "").trim().toUpperCase();
+  return /^[A-Z0-9-]{4,40}$/.test(code) ? code : "";
+}
+
+function buyerIdentityFilter(emailHash, phoneHash) {
+  const filters = [];
+  if (emailHash) filters.push(`buyer_email_hash.eq.${emailHash}`);
+  if (phoneHash) filters.push(`buyer_phone_hash.eq.${phoneHash}`);
+  return filters.length ? filters.join(",") : "";
+}
+
+async function countDeliveredOrders(env, emailHash, phoneHash) {
+  const orFilter = buyerIdentityFilter(emailHash, phoneHash);
+  if (!orFilter) return 0;
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/orders?select=id&dispatch_status=eq.delivered&or=(${encodeURIComponent(orFilter)})&limit=1000`,
+    { headers: serviceHeaders(env) }
+  );
+  if (!res.ok) {
+    console.warn("delivered order count failed:", res.status);
+    return 0;
+  }
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) ? rows.length : 0;
+}
+
+async function getLoyaltyProgress(env, emailHash, phoneHash) {
+  const deliveredCount = await countDeliveredOrders(env, emailHash, phoneHash);
+  const remainder = deliveredCount % LOYALTY_ORDER_INTERVAL;
+  return {
+    deliveredCount,
+    nextRewardIn: remainder === 0 ? LOYALTY_ORDER_INTERVAL : LOYALTY_ORDER_INTERVAL - remainder,
+    rewardNaira: LOYALTY_DELIVERY_DISCOUNT_NAIRA
+  };
+}
+
+async function fetchAvailableCredit(env, emailHash, phoneHash) {
+  const orFilter = buyerIdentityFilter(emailHash, phoneHash);
+  if (!orFilter) return null;
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_delivery_credits?select=id,amount_naira,source,expires_at&status=eq.available&or=(${encodeURIComponent(orFilter)})&order=created_at.asc&limit=5`,
+    { headers: serviceHeaders(env) }
+  );
+  if (!res.ok) {
+    if (res.status !== 404) console.warn("delivery credit lookup failed:", res.status);
+    return null;
+  }
+  const rows = await res.json().catch(() => []);
+  if (!Array.isArray(rows)) return null;
+  const now = Date.now();
+  return rows.find(row => !row.expires_at || new Date(row.expires_at).getTime() > now) || null;
+}
+
+async function markCreditUsed(env, creditId, orderCode) {
+  if (!creditId) return false;
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_delivery_credits?id=eq.${encodeURIComponent(creditId)}&status=eq.available`,
+    {
+      method: "PATCH",
+      headers: { ...serviceHeaders(env), Prefer: "return=representation" },
+      body: JSON.stringify({
+        status: "used",
+        used_at: new Date().toISOString(),
+        used_order_code: orderCode
+      })
+    }
+  );
+  if (!res.ok) {
+    console.warn("delivery credit claim failed:", res.status);
+    return false;
+  }
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) && rows.length > 0;
+}
+
+async function getOrCreateReferralCode(env, emailHash, phoneHash) {
+  const ownerFilters = [];
+  if (emailHash) ownerFilters.push(`owner_email_hash.eq.${emailHash}`);
+  if (phoneHash) ownerFilters.push(`owner_phone_hash.eq.${phoneHash}`);
+  const orFilter = ownerFilters.join(",");
+  if (!orFilter) return "";
+  const existingRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_referral_codes?select=code&or=(${encodeURIComponent(orFilter)})&limit=1`,
+    { headers: serviceHeaders(env) }
+  );
+  if (existingRes.ok) {
+    const rows = await existingRes.json().catch(() => []);
+    if (Array.isArray(rows) && rows[0]?.code) return rows[0].code;
+  }
+
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const bytes = new Uint8Array(6);
+    crypto.getRandomValues(bytes);
+    const code = `ZELO-${Array.from(bytes).map(b => alphabet[b % alphabet.length]).join("")}`;
+    const insertRes = await fetch(`${env.SUPABASE_URL}/rest/v1/zelo_referral_codes`, {
+      method: "POST",
+      headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+      body: JSON.stringify({
+        code,
+        owner_email_hash: emailHash || null,
+        owner_phone_hash: phoneHash || null
+      })
+    });
+    if (insertRes.ok) return code;
+  }
+  console.warn("referral code creation failed");
+  return "";
+}
+
+async function getReferralCodeRow(env, code) {
+  if (!code) return null;
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_referral_codes?code=eq.${encodeURIComponent(code)}&select=code,owner_email_hash,owner_phone_hash&limit=1`,
+    { headers: serviceHeaders(env) }
+  );
+  if (!res.ok) return null;
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) ? rows[0] || null : null;
+}
+
+async function issueDeliveryCredit(env, { emailHash, phoneHash, amountNaira, source, sourceKey }) {
+  if (!emailHash && !phoneHash) return false;
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_delivery_credits?on_conflict=source_key`,
+    {
+      method: "POST",
+      headers: { ...serviceHeaders(env), Prefer: "resolution=ignore-duplicates,return=minimal" },
+      body: JSON.stringify({
+        buyer_email_hash: emailHash || null,
+        buyer_phone_hash: phoneHash || null,
+        amount_naira: amountNaira,
+        source,
+        source_key: sourceKey,
+        status: "available"
+      })
+    }
+  );
+  if (!res.ok) {
+    console.warn("delivery credit insert failed:", res.status);
+    return false;
+  }
+  return true;
+}
+
+async function processDeliveryRewards(env, order) {
+  const emailHash = order?.buyer_email_hash || "";
+  const phoneHash = order?.buyer_phone_hash || "";
+  if (!emailHash && !phoneHash) return;
+
+  const deliveredCount = await countDeliveredOrders(env, emailHash, phoneHash);
+  if (deliveredCount > 0 && deliveredCount % LOYALTY_ORDER_INTERVAL === 0) {
+    await issueDeliveryCredit(env, {
+      emailHash,
+      phoneHash,
+      amountNaira: LOYALTY_DELIVERY_DISCOUNT_NAIRA,
+      source: "loyalty",
+      sourceKey: `loyalty:${emailHash || phoneHash}:${deliveredCount}`
+    });
+  }
+
+  if (deliveredCount !== 1 || !order.referred_by_code) return;
+  const referral = await getReferralCodeRow(env, order.referred_by_code);
+  if (!referral) return;
+  const selfReferral =
+    (referral.owner_email_hash && referral.owner_email_hash === emailHash) ||
+    (referral.owner_phone_hash && referral.owner_phone_hash === phoneHash);
+  if (selfReferral) return;
+
+  await issueDeliveryCredit(env, {
+    emailHash: referral.owner_email_hash,
+    phoneHash: referral.owner_phone_hash,
+    amountNaira: REFERRAL_DELIVERY_DISCOUNT_NAIRA,
+    source: "referral",
+    sourceKey: `referral:${order.id}`
+  });
+}
+
+async function loadGroupCart(env, token) {
+  const safeToken = String(token || "").trim().toLowerCase();
+  if (!/^[a-f0-9]{32,64}$/i.test(safeToken)) return null;
+  const cartRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_group_carts?token=eq.${encodeURIComponent(safeToken)}&select=id,token,vendor_id,vendor_slug,created_at,updated_at,expires_at&limit=1`,
+    { headers: serviceHeaders(env) }
+  );
+  if (!cartRes.ok) return null;
+  const carts = await cartRes.json().catch(() => []);
+  const cart = Array.isArray(carts) ? carts[0] : null;
+  if (!cart) return null;
+  if (cart.expires_at && new Date(cart.expires_at).getTime() < Date.now()) return null;
+
+  const itemsRes = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items?cart_id=eq.${encodeURIComponent(cart.id)}&select=id,product_id,product_name,unit_price,qty,added_by,seller_note,created_at&order=created_at.asc`,
+    { headers: serviceHeaders(env) }
+  );
+  const items = itemsRes.ok ? await itemsRes.json().catch(() => []) : [];
+  return { cart, items: Array.isArray(items) ? items : [] };
+}
+
+function groupQtyByProduct(items) {
+  const qtyByProductId = new Map();
+  for (const item of items || []) {
+    const pid = String(item?.product_id || "").trim();
+    const qty = Number(item?.qty || 0);
+    if (!pid || !Number.isInteger(qty) || qty <= 0) continue;
+    qtyByProductId.set(pid, (qtyByProductId.get(pid) || 0) + qty);
+  }
+  return qtyByProductId;
+}
+
+function buildGroupBreakdown(items) {
+  const people = new Map();
+  for (const item of items || []) {
+    const name = String(item?.added_by || "Guest").trim().slice(0, 60) || "Guest";
+    const person = people.get(name) || { name, items: [] };
+    person.items.push({
+      name: item.product_name,
+      qty: Number(item.qty || 0),
+      price: Number(item.unit_price || 0),
+      sellerNote: item.seller_note || ""
+    });
+    people.set(name, person);
+  }
+  return Array.from(people.values());
+}
+
+function publicGroupCart(group) {
+  return {
+    token: group.cart.token,
+    vendorId: group.cart.vendor_id,
+    vendorSlug: group.cart.vendor_slug,
+    expiresAt: group.cart.expires_at,
+    items: (group.items || []).map(item => ({
+      id: item.id,
+      productId: item.product_id,
+      name: item.product_name,
+      price: Number(item.unit_price || 0),
+      qty: Number(item.qty || 0),
+      addedBy: item.added_by || "Guest",
+      sellerNote: item.seller_note || ""
+    }))
+  };
 }
 
 async function verifyPaystackTransaction(secretKey, reference, expectedAmountNaira) {
@@ -841,6 +1107,273 @@ export default {
       }
     }
 
+    // 2b-ii. Gift tracking link (token is unguessable and does not expose payment data)
+    if (url.pathname === "/api/gift-track" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Gift tracking is unavailable" }, 500);
+      }
+      if (await tooManyRequests("gift-track", request, 60, 60)) {
+        return jsonResponse(request, { error: "Too many tracking attempts. Try again shortly." }, 429);
+      }
+      try {
+        const body = await request.json();
+        const giftToken = typeof body?.giftToken === "string" ? body.giftToken.trim().toLowerCase() : "";
+        if (!/^[a-f0-9]{32,64}$/i.test(giftToken)) {
+          return jsonResponse(request, { error: "Invalid gift link" }, 400);
+        }
+
+        const orderRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/orders?gift_track_token=eq.${encodeURIComponent(giftToken)}&select=id,order_code,vendor_id,dispatch_status,items,delivery_zone,courier_name,recipient_name,gift_message,created_at,delivered_at&limit=1`,
+          { headers: serviceHeaders(env) }
+        );
+        const rows = orderRes.ok ? await orderRes.json().catch(() => []) : [];
+        const order = Array.isArray(rows) ? rows[0] : null;
+        if (!order) return jsonResponse(request, { error: "Gift order not found" }, 404);
+
+        let vendorName = "";
+        if (order.vendor_id) {
+          const vendorRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(order.vendor_id)}&select=name&limit=1`,
+            { headers: serviceHeaders(env) }
+          );
+          const vendors = vendorRes.ok ? await vendorRes.json().catch(() => []) : [];
+          vendorName = Array.isArray(vendors) ? vendors[0]?.name || "" : "";
+        }
+
+        return jsonResponse(request, {
+          order_code: order.order_code,
+          vendor_name: vendorName,
+          dispatch_status: order.dispatch_status,
+          delivery_zone: order.delivery_zone,
+          courier_name: order.courier_name,
+          recipient_name: order.recipient_name,
+          gift_message: order.gift_message,
+          created_at: order.created_at,
+          delivered_at: order.delivered_at,
+          items: (order.items || []).map(item => ({ name: item.name, qty: item.qty }))
+        });
+      } catch (err) {
+        console.error("gift track error:", err);
+        return jsonResponse(request, { error: "Gift tracking is unavailable" }, 502);
+      }
+    }
+
+    // 2b-iii. Buyer perks: loyalty progress, available delivery credit, and
+    // the buyer's own referral code. Only hashes are stored.
+    if (url.pathname === "/api/buyer/perks" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Perks service unavailable" }, 500);
+      }
+      if (await tooManyRequests("buyer-perks", request, 60, 60)) {
+        return jsonResponse(request, { error: "Too many requests. Try again shortly." }, 429);
+      }
+      try {
+        const body = await request.json();
+        const email = typeof body?.email === "string" ? body.email.trim() : "";
+        const phone = typeof body?.phone === "string" ? body.phone.trim() : "";
+        if (!email && !phone) {
+          return jsonResponse(request, { error: "Email or phone is required" }, 400);
+        }
+        const emailHash = email ? await sha256Hex(email) : "";
+        const phoneHash = await sha256Phone(phone);
+        const loyalty = await getLoyaltyProgress(env, emailHash, phoneHash);
+        const credit = await fetchAvailableCredit(env, emailHash, phoneHash);
+        const referralCode = await getOrCreateReferralCode(env, emailHash, phoneHash);
+        return jsonResponse(request, {
+          ok: true,
+          loyalty,
+          availableCreditNaira: credit ? Math.min(Number(credit.amount_naira) || 0, LOYALTY_DELIVERY_DISCOUNT_NAIRA) : 0,
+          creditSource: credit?.source || null,
+          referralCode
+        });
+      } catch (err) {
+        console.error("buyer perks error:", err);
+        return jsonResponse(request, { error: "Perks service unavailable" }, 502);
+      }
+    }
+
+    // 2b-iv. Shareable group carts. The cart token is the capability; items are
+    // priced and validated server-side before they are stored.
+    if (url.pathname === "/api/group-cart" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Group cart service unavailable" }, 500);
+      }
+      if (await tooManyRequests("group-cart-create", request, 20, 60)) {
+        return jsonResponse(request, { error: "Too many group orders. Try again shortly." }, 429);
+      }
+      try {
+        const body = await request.json();
+        const vendorId = typeof body?.vendorId === "string" ? body.vendorId.trim() : "";
+        if (!vendorId) return jsonResponse(request, { error: "Missing vendor" }, 400);
+
+        const vendorRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=id,slug,name,is_active&limit=1`,
+          { headers: serviceHeaders(env) }
+        );
+        const vendors = vendorRes.ok ? await vendorRes.json().catch(() => []) : [];
+        const vendor = Array.isArray(vendors) ? vendors[0] : null;
+        if (!vendor || vendor.is_active === false) {
+          return jsonResponse(request, { error: "Store is unavailable" }, 400);
+        }
+
+        const token = randomHexToken(24);
+        const insertRes = await fetch(`${env.SUPABASE_URL}/rest/v1/zelo_group_carts`, {
+          method: "POST",
+          headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+          body: JSON.stringify({
+            token,
+            vendor_id: String(vendor.id),
+            vendor_slug: vendor.slug || null
+          })
+        });
+        if (!insertRes.ok) return jsonResponse(request, { error: "Could not start group order" }, 502);
+        return jsonResponse(request, {
+          ok: true,
+          token,
+          vendorSlug: vendor.slug,
+          sharePath: `/store/${encodeURIComponent(vendor.slug || "")}?cart=${token}`
+        });
+      } catch (err) {
+        console.error("group cart create error:", err);
+        return jsonResponse(request, { error: "Group cart service unavailable" }, 502);
+      }
+    }
+
+    if (url.pathname === "/api/group-cart" && request.method === "GET") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Group cart service unavailable" }, 500);
+      }
+      const token = url.searchParams.get("token") || "";
+      const group = await loadGroupCart(env, token);
+      if (!group) return jsonResponse(request, { error: "Group cart not found or expired" }, 404);
+      return jsonResponse(request, { ok: true, cart: publicGroupCart(group) });
+    }
+
+    if (url.pathname === "/api/group-cart/items" && request.method === "POST") {
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Group cart service unavailable" }, 500);
+      }
+      if (await tooManyRequests("group-cart-items", request, 120, 60)) {
+        return jsonResponse(request, { error: "Too many cart updates. Try again shortly." }, 429);
+      }
+      try {
+        const body = await request.json();
+        const token = typeof body?.token === "string" ? body.token.trim() : "";
+        const action = typeof body?.action === "string" ? body.action.trim() : "add";
+        const group = await loadGroupCart(env, token);
+        if (!group) return jsonResponse(request, { error: "Group cart not found or expired" }, 404);
+
+        if (action === "clear") {
+          const clearRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items?cart_id=eq.${encodeURIComponent(group.cart.id)}`,
+            { method: "DELETE", headers: { ...serviceHeaders(env), Prefer: "return=minimal" } }
+          );
+          if (!clearRes.ok) return jsonResponse(request, { error: "Could not clear group cart" }, 502);
+          const updated = await loadGroupCart(env, token);
+          return jsonResponse(request, { ok: true, cart: updated ? publicGroupCart(updated) : null });
+        }
+
+        if (action === "remove") {
+          const itemId = typeof body?.itemId === "string" ? body.itemId.trim() : "";
+          if (!itemId) return jsonResponse(request, { error: "Missing cart item" }, 400);
+          const delRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items?id=eq.${encodeURIComponent(itemId)}&cart_id=eq.${encodeURIComponent(group.cart.id)}`,
+            { method: "DELETE", headers: { ...serviceHeaders(env), Prefer: "return=minimal" } }
+          );
+          if (!delRes.ok) return jsonResponse(request, { error: "Could not remove item" }, 502);
+          const updated = await loadGroupCart(env, token);
+          return jsonResponse(request, { ok: true, cart: updated ? publicGroupCart(updated) : null });
+        }
+
+        if (action === "set") {
+          const itemId = typeof body?.itemId === "string" ? body.itemId.trim() : "";
+          const qty = Number(body?.qty ?? 0);
+          if (!itemId || !Number.isInteger(qty) || qty <= 0 || qty > 50) {
+            return jsonResponse(request, { error: "Invalid cart item quantity" }, 400);
+          }
+          const patchRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items?id=eq.${encodeURIComponent(itemId)}&cart_id=eq.${encodeURIComponent(group.cart.id)}`,
+            {
+              method: "PATCH",
+              headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+              body: JSON.stringify({ qty, updated_at: new Date().toISOString() })
+            }
+          );
+          if (!patchRes.ok) return jsonResponse(request, { error: "Could not update item" }, 502);
+          const updated = await loadGroupCart(env, token);
+          return jsonResponse(request, { ok: true, cart: updated ? publicGroupCart(updated) : null });
+        }
+
+        const productId = typeof body?.productId === "string" ? body.productId.trim() : "";
+        const qty = Number(body?.qty ?? 1);
+        const addedBy = (typeof body?.addedBy === "string" ? body.addedBy.trim() : "").slice(0, 60) || "Guest";
+        const sellerNote = (typeof body?.sellerNote === "string" ? body.sellerNote.trim() : "").slice(0, 200);
+        if (!productId || !Number.isInteger(qty) || qty <= 0 || qty > 50) {
+          return jsonResponse(request, { error: "Invalid group cart item" }, 400);
+        }
+
+        const productRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/products?id=eq.${encodeURIComponent(productId)}&vendor_id=eq.${encodeURIComponent(group.cart.vendor_id)}&in_stock=eq.true&select=id,name,price&limit=1`,
+          { headers: serviceHeaders(env) }
+        );
+        const products = productRes.ok ? await productRes.json().catch(() => []) : [];
+        const product = Array.isArray(products) ? products[0] : null;
+        if (!product) return jsonResponse(request, { error: "Item is unavailable" }, 400);
+
+        const existingFilter = sellerNote
+          ? `seller_note=eq.${encodeURIComponent(sellerNote)}`
+          : "seller_note=is.null";
+        const existingRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items?cart_id=eq.${encodeURIComponent(group.cart.id)}&product_id=eq.${encodeURIComponent(productId)}&added_by=eq.${encodeURIComponent(addedBy)}&${existingFilter}&select=id,qty&limit=1`,
+          { headers: serviceHeaders(env) }
+        );
+        const existingRows = existingRes.ok ? await existingRes.json().catch(() => []) : [];
+        const existing = Array.isArray(existingRows) ? existingRows[0] : null;
+
+        if (existing) {
+          const nextQty = Math.min(50, Number(existing.qty || 0) + qty);
+          const patchRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items?id=eq.${encodeURIComponent(existing.id)}`,
+            {
+              method: "PATCH",
+              headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+              body: JSON.stringify({ qty: nextQty, updated_at: new Date().toISOString() })
+            }
+          );
+          if (!patchRes.ok) return jsonResponse(request, { error: "Could not update item" }, 502);
+        } else {
+          const insertRes = await fetch(`${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items`, {
+            method: "POST",
+            headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+            body: JSON.stringify({
+              cart_id: group.cart.id,
+              product_id: String(product.id),
+              product_name: product.name,
+              unit_price: Math.round(Number(product.price) || 0),
+              qty,
+              added_by: addedBy,
+              seller_note: sellerNote || null
+            })
+          });
+          if (!insertRes.ok) return jsonResponse(request, { error: "Could not add item" }, 502);
+        }
+
+        await fetch(
+          `${env.SUPABASE_URL}/rest/v1/zelo_group_carts?id=eq.${encodeURIComponent(group.cart.id)}`,
+          {
+            method: "PATCH",
+            headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+            body: JSON.stringify({ updated_at: new Date().toISOString() })
+          }
+        );
+        const updated = await loadGroupCart(env, token);
+        return jsonResponse(request, { ok: true, cart: publicGroupCart(updated) });
+      } catch (err) {
+        console.error("group cart item error:", err);
+        return jsonResponse(request, { error: "Group cart service unavailable" }, 502);
+      }
+    }
+
     // 2c. Server-side delivery code verification (vendor owner or admin only)
     if (url.pathname === "/api/verify-delivery" && request.method === "POST") {
       const auth = await requireAuthUser(request, env);
@@ -864,12 +1397,26 @@ export default {
           return jsonResponse(request, { error: "Too many attempts. Try again later." }, 429);
         }
 
-        const orderRes = await fetch(
-          `${env.SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&select=id,vendor_id,delivery_code,delivery_code_verified`,
-          { headers: serviceHeaders(env) }
-        );
-        const orders = orderRes.ok ? await orderRes.json() : [];
-        const order = Array.isArray(orders) ? orders[0] : null;
+        const orderSelects = [
+          "id,order_code,vendor_id,delivery_code,delivery_code_verified,buyer_email_hash,buyer_phone_hash,referred_by_code",
+          "id,order_code,vendor_id,delivery_code,delivery_code_verified,buyer_email_hash"
+        ];
+        let order = null;
+        let orderLookupOk = false;
+        for (const select of orderSelects) {
+          const orderRes = await fetch(
+            `${env.SUPABASE_URL}/rest/v1/orders?id=eq.${encodeURIComponent(orderId)}&select=${select}`,
+            { headers: serviceHeaders(env) }
+          );
+          if (!orderRes.ok) continue;
+          orderLookupOk = true;
+          const orders = await orderRes.json().catch(() => []);
+          order = Array.isArray(orders) ? orders[0] || null : null;
+          break;
+        }
+        if (!orderLookupOk) {
+          return jsonResponse(request, { error: "Delivery service unavailable" }, 502);
+        }
         if (!order) {
           return jsonResponse(request, { error: "Order not found" }, 404);
         }
@@ -888,6 +1435,11 @@ export default {
         }
 
         if (order.delivery_code_verified) {
+          try {
+            await processDeliveryRewards(env, order);
+          } catch (rewardErr) {
+            console.warn("delivery rewards retry skipped:", rewardErr);
+          }
           return jsonResponse(request, { ok: true, alreadyVerified: true });
         }
 
@@ -921,6 +1473,12 @@ export default {
           return jsonResponse(request, { error: "Could not mark order delivered" }, 500);
         }
 
+        try {
+          await processDeliveryRewards(env, order);
+        } catch (rewardErr) {
+          console.warn("delivery rewards skipped:", rewardErr);
+        }
+
         return jsonResponse(request, { ok: true });
       } catch (err) {
         console.error("verify-delivery error:", err);
@@ -938,6 +1496,9 @@ export default {
         const body = await request.json();
         const vendorId = typeof body?.vendorId === "string" ? body.vendorId.trim() : "";
         const deliveryZone = typeof body?.deliveryZone === "string" ? body.deliveryZone.trim() : "";
+        const customerEmail = typeof body?.customerEmail === "string" ? body.customerEmail.trim() : "";
+        const customerPhone = typeof body?.customerPhone === "string" ? body.customerPhone.trim() : "";
+        const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
 
         if (!vendorId) {
           return jsonResponse(request, { error: "Missing vendor" }, 400);
@@ -947,9 +1508,23 @@ export default {
           return jsonResponse(request, { error: "Too many requests. Try again shortly." }, 429);
         }
 
-        const cart = parseCartItems(body?.items);
-        if (!cart.ok) {
-          return jsonResponse(request, { error: cart.error }, cart.status);
+        let qtyByProductId;
+        if (groupCartToken) {
+          const group = await loadGroupCart(env, groupCartToken);
+          if (!group) return jsonResponse(request, { error: "Group cart not found or expired" }, 404);
+          if (String(group.cart.vendor_id) !== String(vendorId)) {
+            return jsonResponse(request, { error: "Group cart does not match this store" }, 400);
+          }
+          qtyByProductId = groupQtyByProduct( group.items );
+          if (qtyByProductId.size === 0) {
+            return jsonResponse(request, { error: "Group cart is empty" }, 400);
+          }
+        } else {
+          const cart = parseCartItems(body?.items);
+          if (!cart.ok) {
+            return jsonResponse(request, { error: cart.error }, cart.status);
+          }
+          qtyByProductId = cart.qtyByProductId;
         }
 
         const courierTier = normalizeCourierTier(body?.courierTier);
@@ -957,11 +1532,20 @@ export default {
           vendorId,
           deliveryZone,
           courierTier,
-          qtyByProductId: cart.qtyByProductId
+          qtyByProductId
         });
         if (!quote.ok) {
           return jsonResponse(request, { error: quote.error }, quote.status);
         }
+
+        const emailHash = customerEmail ? await sha256Hex(customerEmail) : "";
+        const phoneHash = await sha256Phone(customerPhone);
+        const loyalty = await getLoyaltyProgress(env, emailHash, phoneHash);
+        const credit = await fetchAvailableCredit(env, emailHash, phoneHash);
+        const discountNaira = credit
+          ? Math.min(Number(credit.amount_naira) || 0, quote.deliveryFee)
+          : 0;
+        const totalAmount = Math.max(0, quote.totalAmount - discountNaira);
 
         return jsonResponse(request, {
           ok: true,
@@ -970,7 +1554,10 @@ export default {
           subtotal: quote.subtotal,
           deliveryFee: quote.deliveryFee,
           platformFee: PLATFORM_FEE_NAIRA,
-          totalAmount: quote.totalAmount,
+          totalAmount,
+          discountNaira,
+          availableCreditNaira: credit ? Math.min(Number(credit.amount_naira) || 0, LOYALTY_DELIVERY_DISCOUNT_NAIRA) : 0,
+          loyalty,
           courierName: quote.courierName,
           vendorCommissionNaira: quote.vendorCommissionNaira,
           vendorPayoutNaira: quote.vendorPayoutNaira
@@ -1006,13 +1593,40 @@ export default {
           ? body.sellerNote
           : (typeof body?.seller_note === "string" ? body.seller_note : "");
         const sellerNote = sellerNoteRaw.trim().slice(0, 200);
+        const isGift = body?.isGift === true || body?.is_gift === true;
+        const recipientName = typeof body?.recipientName === "string" ? body.recipientName.trim().slice(0, 120) : "";
+        const recipientPhone = typeof body?.recipientPhone === "string" ? body.recipientPhone.trim().slice(0, 40) : "";
+        const giftMessage = typeof body?.giftMessage === "string" ? body.giftMessage.trim().slice(0, 240) : "";
+        const referralCode = normalizeReferralCode(body?.referralCode || body?.ref);
+        const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
+
         if (!isValidReference(reference) || !vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
           return jsonResponse(request, { error: "Missing or invalid checkout fields" }, 400);
         }
+        if (isGift && (!recipientName || !recipientPhone)) {
+          return jsonResponse(request, { error: "Recipient name and phone are required for a gift order" }, 400);
+        }
 
-        const cart = parseCartItems(body?.items);
-        if (!cart.ok) {
-          return jsonResponse(request, { error: cart.error }, cart.status);
+        let qtyByProductId;
+        let groupBreakdown = null;
+        let groupCart = null;
+        if (groupCartToken) {
+          groupCart = await loadGroupCart(env, groupCartToken);
+          if (!groupCart) return jsonResponse(request, { error: "Group cart not found or expired" }, 404);
+          if (String(groupCart.cart.vendor_id) !== String(vendorId)) {
+            return jsonResponse(request, { error: "Group cart does not match this store" }, 400);
+          }
+          qtyByProductId = groupQtyByProduct(groupCart.items);
+          groupBreakdown = buildGroupBreakdown(groupCart.items);
+          if (qtyByProductId.size === 0) {
+            return jsonResponse(request, { error: "Group cart is empty" }, 400);
+          }
+        } else {
+          const cart = parseCartItems(body?.items);
+          if (!cart.ok) {
+            return jsonResponse(request, { error: cart.error }, cart.status);
+          }
+          qtyByProductId = cart.qtyByProductId;
         }
 
         const courierTier = normalizeCourierTier(body?.courierTier);
@@ -1020,11 +1634,20 @@ export default {
           vendorId,
           deliveryZone,
           courierTier,
-          qtyByProductId: cart.qtyByProductId
+          qtyByProductId
         });
         if (!quote.ok) {
           return jsonResponse(request, { error: quote.error }, quote.status);
         }
+
+        const emailHash = await sha256Hex(customerEmail);
+        const phoneHash = await sha256Phone(customerPhone);
+        const loyalty = await getLoyaltyProgress(env, emailHash, phoneHash);
+        const credit = await fetchAvailableCredit(env, emailHash, phoneHash);
+        const discountNaira = credit
+          ? Math.min(Number(credit.amount_naira) || 0, quote.deliveryFee)
+          : 0;
+        const totalAmount = Math.max(0, quote.totalAmount - discountNaira);
 
         const {
           vendor,
@@ -1033,8 +1656,7 @@ export default {
           vendorCommissionNaira,
           vendorPayoutNaira,
           deliveryFee,
-          courierName,
-          totalAmount
+          courierName
         } = quote;
 
         const sbHeaders = serviceHeaders(env);
@@ -1062,7 +1684,15 @@ export default {
         const orderCode = randomOrderCode();
         const deliveryCode = randomDeliveryCode();
         const deliveryCodeHash = await sha256Hex(deliveryCode);
-        const emailHash = await sha256Hex(customerEmail);
+        const giftTrackToken = isGift ? randomHexToken(24) : "";
+        const orderDeliveryName = isGift ? recipientName : customerName;
+        const orderDeliveryPhone = isGift ? recipientPhone : customerPhone;
+        const referralRow = referralCode ? await getReferralCodeRow(env, referralCode) : null;
+        const selfReferral = referralRow
+          ? (referralRow.owner_email_hash && referralRow.owner_email_hash === emailHash) ||
+            (referralRow.owner_phone_hash && referralRow.owner_phone_hash === phoneHash)
+          : false;
+        const validReferralCode = referralRow && !selfReferral ? referralRow.code : "";
 
         const rpcRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/create_zelo_order`, {
           method: "POST",
@@ -1070,8 +1700,8 @@ export default {
           body: JSON.stringify({
             p_buyer_email_hash: emailHash,
             p_courier_name: courierName,
-            p_customer_name: customerName,
-            p_customer_phone: customerPhone,
+            p_customer_name: orderDeliveryName,
+            p_customer_phone: orderDeliveryPhone,
             p_delivery_address: deliveryAddress,
             p_delivery_code: deliveryCodeHash,
             p_delivery_fee: deliveryFee,
@@ -1101,26 +1731,54 @@ export default {
           return jsonResponse(request, { error: "Could not record order" }, 500);
         }
 
-        // Persist the vendor settlement alongside the order. The database also
-        // derives these values from items, but writing them here makes the
-        // commission/payable explicit and keeps the admin payout list accurate
-        // even if the trigger migration has not been applied yet.
+        const settlementPatch = {
+          vendor_commission: vendorCommissionNaira,
+          vendor_payable: vendorPayoutNaira,
+          payout_status: "pending",
+          rider_payout_status: "pending"
+        };
+        const retentionPatch = {
+          buyer_phone_hash: phoneHash || null,
+          referred_by_code: validReferralCode || null,
+          loyalty_discount_naira: discountNaira
+        };
+        if (isGift) {
+          retentionPatch.is_gift = true;
+          retentionPatch.recipient_name = recipientName;
+          retentionPatch.recipient_phone = recipientPhone;
+          retentionPatch.gift_message = giftMessage || null;
+          retentionPatch.gift_track_token = giftTrackToken;
+        }
+        if (groupBreakdown) retentionPatch.group_breakdown = groupBreakdown;
+
+        // Persist the vendor settlement and retention metadata together. If the
+        // retention migration has not been applied yet, fall back to the
+        // settlement-only patch so a paid order is never lost.
+        let retentionStored = false;
         try {
           const settlementRes = await fetch(
             `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}`,
             {
               method: "PATCH",
               headers: { ...sbHeaders, Prefer: "return=minimal" },
-              body: JSON.stringify({
-                vendor_commission: vendorCommissionNaira,
-                vendor_payable: vendorPayoutNaira,
-                payout_status: "pending",
-                rider_payout_status: "pending"
-              })
+              body: JSON.stringify({ ...settlementPatch, ...retentionPatch })
             }
           );
-          if (!settlementRes.ok) {
-            console.warn("order settlement columns unavailable; using payout defaults:", settlementRes.status);
+          if (settlementRes.ok) {
+            retentionStored = true;
+          } else {
+            console.warn("retention columns unavailable; falling back to settlement only:", settlementRes.status);
+            const fallbackRes = await fetch(
+              `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}`,
+              {
+                method: "PATCH",
+                headers: { ...sbHeaders, Prefer: "return=minimal" },
+                body: JSON.stringify(settlementPatch)
+              }
+            );
+            if (!fallbackRes.ok) {
+              console.warn("order settlement columns unavailable; using payout defaults:", fallbackRes.status);
+            }
           }
         } catch (settlementErr) {
           // Never fail a paid checkout because the optional settlement write
@@ -1146,18 +1804,49 @@ export default {
           }
         }
 
+        if (credit && discountNaira > 0) {
+          try {
+            await markCreditUsed(env, credit.id, orderCode);
+          } catch (creditErr) {
+            console.warn("delivery credit claim skipped:", creditErr);
+          }
+        }
+
+        if (groupCart?.cart?.id) {
+          try {
+            await fetch(
+              `${env.SUPABASE_URL}/rest/v1/zelo_group_cart_items?cart_id=eq.${encodeURIComponent(groupCart.cart.id)}`,
+              { method: "DELETE", headers: { ...sbHeaders, Prefer: "return=minimal" } }
+            );
+            await fetch(
+              `${env.SUPABASE_URL}/rest/v1/zelo_group_carts?id=eq.${encodeURIComponent(groupCart.cart.id)}`,
+              { method: "DELETE", headers: { ...sbHeaders, Prefer: "return=minimal" } }
+            );
+          } catch (groupErr) {
+            console.warn("group cart cleanup skipped:", groupErr);
+          }
+        }
+
+        const ownReferralCode = await getOrCreateReferralCode(env, emailHash, phoneHash);
+
         return jsonResponse(request, {
           ok: true,
           orderCode,
           deliveryCode,
           subtotal,
           deliveryFee,
+          discountNaira,
           platformFee: PLATFORM_FEE_NAIRA,
           vendorCommissionNaira,
           vendorPayoutNaira,
           totalAmount,
           courierName,
-          vendorName: vendor.name
+          vendorName: vendor.name,
+          isGift,
+          giftToken: retentionStored ? giftTrackToken || null : null,
+          recipientName: isGift ? recipientName : null,
+          loyalty,
+          referralCode: ownReferralCode || null
         });
       } catch (err) {
         console.error("checkout error:", err);

@@ -49,7 +49,9 @@ export default {
       return new Response(null, { status: 204 });
     }
 
-    const file = FILES[url.pathname] || (url.pathname === "/" ? FILES["/index.html"] : null);
+    const clientRoute = new RegExp("^/(track|store)/([^/]+)/?$").exec(url.pathname);
+    const isClientRoute = url.pathname === "/" || Boolean(clientRoute && !clientRoute[2].includes("."));
+    const file = FILES[url.pathname] || (isClientRoute ? FILES["/index.html"] : null);
     if (!file) {
       return new Response("Not Found", {
         status: 404,
