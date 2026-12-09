@@ -10,6 +10,13 @@ const REFERRAL_DELIVERY_DISCOUNT_NAIRA = 400;
 const LOYALTY_ORDER_INTERVAL = 5;
 const FOOD_CATEGORY_RE = /\b(food|meal|restaurant|kitchen|shawarma|snack|bakery)\b/i;
 const DEFAULT_VENDOR_DELIVERY_FEE_NAIRA = 1000;
+const DELIVERY_BASE_FEE_NAIRA = 650;
+const DELIVERY_BASE_KM = 2;
+const DELIVERY_PER_KM_NAIRA = 140;
+const DELIVERY_ROAD_FACTOR = 1.35;
+const DELIVERY_ROUNDING_NAIRA = 50;
+const DEFAULT_MAX_DELIVERY_RADIUS_KM = 15;
+const EARTH_RADIUS_KM = 6371.0088;
 
 const TIER_ADD_NAIRA = { standard: 0, express: 400, bulk: 700 };
 const TIER_LABELS = {
@@ -20,6 +27,7 @@ const TIER_LABELS = {
 const DELIVERY_CODE_HASH_RE = /^[0-9a-f]{64}$/;
 
 const PUBLIC_VENDOR_COLUMNS = "id,name,handle,slug,bio,zone,prep_time,delivery_fee,banner_url,rating,promo,is_active,is_accepting_orders,opening_time,closing_time,working_days,created_at";
+const GPS_VENDOR_COLUMNS = "latitude,longitude,max_delivery_radius_km";
 const PUBLIC_PRODUCT_COLUMNS = "id,vendor_id,name,description,price,category,image_url,in_stock,created_at";
 const ADMIN_ORDER_BASE_COLUMNS = "id,vendor_id,order_code,dispatch_status,items,delivery_zone,courier_name,subtotal,total_amount,delivery_fee,buyer_name,buyer_phone,delivery_address,delivery_note,rider_info,pii_redacted,delivery_code_verified,created_at";
 const ADMIN_ORDER_SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone,rider_payout_status,rider_payout_date";
@@ -606,6 +614,145 @@ function normalizeCourierTier(value) {
   return Object.prototype.hasOwnProperty.call(TIER_ADD_NAIRA, raw) ? raw : "standard";
 }
 
+function parseCoordinate(value, min, max) {
+  if (value === null || value === undefined || value === "") {
+    return { ok: true, value: null };
+  }
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric) || numeric < min || numeric > max) {
+    return { ok: false, value: null };
+  }
+  return { ok: true, value: numeric };
+}
+
+function parseDeliveryCoordinates(latitude, longitude) {
+  const lat = parseCoordinate(latitude, -90, 90);
+  const lng = parseCoordinate(longitude, -180, 180);
+  if (!lat.ok || !lng.ok) {
+    return { ok: false, error: "Delivery coordinates are invalid" };
+  }
+  if ((lat.value === null) !== (lng.value === null)) {
+    return { ok: false, error: "Both delivery latitude and longitude are required" };
+  }
+  return { ok: true, latitude: lat.value, longitude: lng.value };
+}
+
+function getVendorGpsConfig(vendor) {
+  const lat = parseCoordinate(vendor?.latitude, -90, 90);
+  const lng = parseCoordinate(vendor?.longitude, -180, 180);
+  const radiusRaw = Number(vendor?.max_delivery_radius_km);
+  const maxRadiusKm = Number.isFinite(radiusRaw) && radiusRaw > 0
+    ? Math.min(radiusRaw, 100)
+    : DEFAULT_MAX_DELIVERY_RADIUS_KM;
+  return {
+    hasCoordinates: lat.ok && lng.ok && lat.value !== null && lng.value !== null,
+    latitude: lat.value,
+    longitude: lng.value,
+    maxRadiusKm
+  };
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const toRadians = (value) => (value * Math.PI) / 180;
+  const dLat = toRadians(lat2 - lat1);
+  const dLon = toRadians(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLon / 2) ** 2;
+  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function roundDistanceKm(value) {
+  return Math.round(value * 1000) / 1000;
+}
+
+function calculateDeliveryPricing({
+  vendor,
+  vendorBaseFeeNaira,
+  courierTier,
+  deliveryLatitude,
+  deliveryLongitude
+}) {
+  const speedAddonNaira = TIER_ADD_NAIRA[courierTier] ?? 0;
+  const gps = getVendorGpsConfig(vendor);
+
+  if (!gps.hasCoordinates) {
+    const deliveryFee = vendorBaseFeeNaira + speedAddonNaira;
+    return {
+      ok: true,
+      source: "vendor_base_fallback",
+      distanceKm: null,
+      roadDistanceKm: null,
+      deliveryFee,
+      breakdown: {
+        source: "vendor_base_fallback",
+        reason: "vendor_coordinates_missing",
+        baseFeeNaira: vendorBaseFeeNaira,
+        distanceFeeNaira: vendorBaseFeeNaira,
+        speedAddonNaira,
+        deliveryFeeNaira: deliveryFee,
+        maxRadiusKm: gps.maxRadiusKm,
+        roadFactor: DELIVERY_ROAD_FACTOR
+      }
+    };
+  }
+
+  if (deliveryLatitude === null || deliveryLatitude === undefined ||
+    deliveryLongitude === null || deliveryLongitude === undefined) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Set your delivery location so Zelo can calculate the distance fee"
+    };
+  }
+
+  const distanceKm = haversineKm(
+    gps.latitude,
+    gps.longitude,
+    deliveryLatitude,
+    deliveryLongitude
+  );
+  const roadDistanceKm = distanceKm * DELIVERY_ROAD_FACTOR;
+
+  if (roadDistanceKm > gps.maxRadiusKm) {
+    return {
+      ok: false,
+      status: 400,
+      error: `This address is outside the store's ${gps.maxRadiusKm} km delivery radius`
+    };
+  }
+
+  const rawDistanceFee =
+    DELIVERY_BASE_FEE_NAIRA +
+    Math.max(0, roadDistanceKm - DELIVERY_BASE_KM) * DELIVERY_PER_KM_NAIRA;
+  const distanceFeeNaira =
+    Math.ceil(rawDistanceFee / DELIVERY_ROUNDING_NAIRA) * DELIVERY_ROUNDING_NAIRA;
+  const deliveryFee = distanceFeeNaira + speedAddonNaira;
+  const roundedDistanceKm = roundDistanceKm(distanceKm);
+  const roundedRoadDistanceKm = roundDistanceKm(roadDistanceKm);
+
+  return {
+    ok: true,
+    source: "gps",
+    distanceKm: roundedDistanceKm,
+    roadDistanceKm: roundedRoadDistanceKm,
+    deliveryFee,
+    breakdown: {
+      source: "gps",
+      distanceKm: roundedDistanceKm,
+      roadDistanceKm: roundedRoadDistanceKm,
+      baseFeeNaira: DELIVERY_BASE_FEE_NAIRA,
+      includedKm: DELIVERY_BASE_KM,
+      perKmNaira: DELIVERY_PER_KM_NAIRA,
+      distanceFeeNaira,
+      speedAddonNaira,
+      deliveryFeeNaira: deliveryFee,
+      maxRadiusKm: gps.maxRadiusKm,
+      roadFactor: DELIVERY_ROAD_FACTOR
+    }
+  };
+}
+
 function parseClockMinutes(value) {
   const match = String(value ?? "").match(/^(\d{1,2}):(\d{2})/);
   if (!match) return null;
@@ -684,7 +831,14 @@ function parseCartItems(rawItems) {
   return { ok: true, qtyByProductId };
 }
 
-async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyByProductId }) {
+async function buildOrderQuote(env, {
+  vendorId,
+  deliveryZone,
+  courierTier,
+  qtyByProductId,
+  deliveryLatitude = null,
+  deliveryLongitude = null
+}) {
   if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
     return { ok: false, status: 500, error: "Checkout service misconfigured" };
   }
@@ -692,28 +846,29 @@ async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyBy
   const sbHeaders = serviceHeaders(env);
   const baseVendorColumns = "id,name,delivery_fee,zone,is_active";
   const availabilityColumns = "is_accepting_orders,opening_time,closing_time,working_days";
-  let vendorRes = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=${baseVendorColumns},${availabilityColumns}`,
-    { headers: sbHeaders }
-  );
-
-  if (!vendorRes.ok) {
-    // Keep checkout working if the availability migration has not been applied.
-    const detail = (await vendorRes.text()).slice(0, 500);
-    console.error("checkout vendor availability lookup failed, using fallback:", {
-      vendorId,
-      status: vendorRes.status,
-      detail
-    });
+  const vendorSelects = [
+    `${baseVendorColumns},${availabilityColumns},${GPS_VENDOR_COLUMNS}`,
+    `${baseVendorColumns},${GPS_VENDOR_COLUMNS}`,
+    `${baseVendorColumns},${availabilityColumns}`,
+    baseVendorColumns
+  ];
+  let vendorRes = null;
+  let lastVendorDetail = "";
+  for (const select of vendorSelects) {
     vendorRes = await fetch(
-      `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=${baseVendorColumns}`,
+      `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendorId)}&select=${select}`,
       { headers: sbHeaders }
     );
+    if (vendorRes.ok) break;
+    lastVendorDetail = (await vendorRes.text()).slice(0, 500);
   }
 
-  if (!vendorRes.ok) {
-    const detail = (await vendorRes.text()).slice(0, 500);
-    console.error("checkout vendor lookup failed", { vendorId, status: vendorRes.status, detail });
+  if (!vendorRes?.ok) {
+    console.error("checkout vendor lookup failed", {
+      vendorId,
+      status: vendorRes?.status,
+      detail: lastVendorDetail
+    });
     return { ok: false, status: 502, error: "Could not validate store" };
   }
 
@@ -792,12 +947,21 @@ async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyBy
     vendor.delivery_fee !== undefined &&
     vendor.delivery_fee !== "" &&
     !Number.isNaN(Number(vendor.delivery_fee));
-  // Delivery is always the vendor's own base fee plus the selected speed tier.
-  // Zone tables are not used: they caused the old hardcoded ₦600/₦800 mismatch.
+  // GPS distance pricing uses the vendor's stored pickup coordinates. If the
+  // vendor has not set coordinates yet, keep the legacy base-fee fallback.
   const baseVendorFee = hasVendorFee
     ? Math.max(0, Math.round(Number(vendor.delivery_fee)))
     : DEFAULT_VENDOR_DELIVERY_FEE_NAIRA;
-  const deliveryFee = baseVendorFee + TIER_ADD_NAIRA[courierTier];
+  const pricing = calculateDeliveryPricing({
+    vendor,
+    vendorBaseFeeNaira: baseVendorFee,
+    courierTier,
+    deliveryLatitude,
+    deliveryLongitude
+  });
+  if (!pricing.ok) return pricing;
+
+  const deliveryFee = pricing.deliveryFee;
   const courierName = `${TIER_LABELS[courierTier]} (${deliveryZone || "Ado Ekiti"})`;
   const totalAmount = subtotal + deliveryFee + PLATFORM_FEE_NAIRA;
 
@@ -809,6 +973,10 @@ async function buildOrderQuote(env, { vendorId, deliveryZone, courierTier, qtyBy
     vendorCommissionNaira,
     vendorPayoutNaira,
     deliveryFee,
+    deliveryDistanceKm: pricing.distanceKm,
+    deliveryRoadDistanceKm: pricing.roadDistanceKm,
+    deliveryFeeBreakdown: pricing.breakdown,
+    deliveryPricingSource: pricing.source,
     courierName,
     totalAmount
   };
@@ -874,9 +1042,13 @@ async function preparePendingCheckout(env, body) {
   const giftMessage = typeof body?.giftMessage === "string" ? body.giftMessage.trim().slice(0, 240) : "";
   const referralCode = normalizeReferralCode(body?.referralCode || body?.ref);
   const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
+  const coordinates = parseDeliveryCoordinates(body?.deliveryLatitude, body?.deliveryLongitude);
 
   if (!vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
     return { ok: false, status: 400, error: "Missing or invalid checkout fields" };
+  }
+  if (!coordinates.ok) {
+    return { ok: false, status: 400, error: coordinates.error };
   }
   if (isGift && (!recipientName || !recipientPhone)) {
     return { ok: false, status: 400, error: "Recipient name and phone are required for a gift order" };
@@ -907,7 +1079,9 @@ async function preparePendingCheckout(env, body) {
     vendorId,
     deliveryZone,
     courierTier,
-    qtyByProductId
+    qtyByProductId,
+    deliveryLatitude: coordinates.latitude,
+    deliveryLongitude: coordinates.longitude
   });
   if (!quote.ok) return quote;
 
@@ -937,6 +1111,10 @@ async function preparePendingCheckout(env, body) {
     amountNaira: totalAmount,
     subtotal: quote.subtotal,
     deliveryFee: quote.deliveryFee,
+    deliveryDistanceKm: quote.deliveryDistanceKm,
+    deliveryRoadDistanceKm: quote.deliveryRoadDistanceKm,
+    deliveryFeeBreakdown: quote.deliveryFeeBreakdown,
+    deliveryPricingSource: quote.deliveryPricingSource,
     discountNaira,
     platformFee: PLATFORM_FEE_NAIRA,
     totalAmount,
@@ -961,6 +1139,10 @@ async function preparePendingCheckout(env, body) {
       totalAmount,
       subtotal: quote.subtotal,
       deliveryFee: quote.deliveryFee,
+      deliveryDistanceKm: quote.deliveryDistanceKm,
+      deliveryRoadDistanceKm: quote.deliveryRoadDistanceKm,
+      deliveryFeeBreakdown: quote.deliveryFeeBreakdown,
+      deliveryPricingSource: quote.deliveryPricingSource,
       vendorCommissionNaira: quote.vendorCommissionNaira,
       vendorPayoutNaira: quote.vendorPayoutNaira,
       courierName: quote.courierName,
@@ -985,6 +1167,10 @@ function pendingCheckoutResponse(pending, overrides = {}) {
     deliveryCode: overrides.deliveryCode || p.deliveryCode || "",
     subtotal: Number(p.subtotal) || 0,
     deliveryFee: Number(p.deliveryFee) || 0,
+    deliveryDistanceKm: p.deliveryDistanceKm ?? null,
+    deliveryRoadDistanceKm: p.deliveryRoadDistanceKm ?? null,
+    deliveryFeeBreakdown: p.deliveryFeeBreakdown || null,
+    deliveryPricingSource: p.deliveryPricingSource || null,
     discountNaira: Number(p.discountNaira) || 0,
     platformFee: PLATFORM_FEE_NAIRA,
     vendorCommissionNaira: Number(p.vendorCommissionNaira) || 0,
@@ -1018,6 +1204,35 @@ async function markPendingCheckoutCompleted(env, reference, response, orderCode,
   );
   if (!res.ok) {
     console.warn("pending checkout completion write failed:", res.status);
+  }
+}
+
+async function patchOrderDeliveryPricing(env, sbHeaders, reference, payload) {
+  const patch = {};
+  const rawDistanceKm = payload?.deliveryDistanceKm;
+  const distanceKm = rawDistanceKm === null || rawDistanceKm === undefined || rawDistanceKm === ""
+    ? NaN
+    : Number(rawDistanceKm);
+  if (Number.isFinite(distanceKm) && distanceKm >= 0) patch.delivery_distance_km = distanceKm;
+  if (payload?.deliveryFeeBreakdown && typeof payload.deliveryFeeBreakdown === "object") {
+    patch.delivery_fee_breakdown = payload.deliveryFeeBreakdown;
+  }
+  if (Object.keys(patch).length === 0) return;
+
+  try {
+    const res = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/orders?paystack_ref=eq.${encodeURIComponent(reference)}`,
+      {
+        method: "PATCH",
+        headers: { ...sbHeaders, Prefer: "return=minimal" },
+        body: JSON.stringify(patch)
+      }
+    );
+    if (!res.ok) {
+      console.warn("delivery pricing columns unavailable; distance breakdown was not stored:", res.status);
+    }
+  } catch (err) {
+    console.warn("delivery pricing patch skipped:", err);
   }
 }
 
@@ -1136,6 +1351,8 @@ async function finalizePendingCheckout(env, pending, { transactionId = null } = 
   } catch (settlementErr) {
     console.warn("pending checkout settlement patch skipped:", settlementErr);
   }
+
+  await patchOrderDeliveryPricing(env, sbHeaders, reference, p);
 
   if (p.sellerNote) {
     try {
@@ -1982,9 +2199,13 @@ export default {
         const customerEmail = typeof body?.customerEmail === "string" ? body.customerEmail.trim() : "";
         const customerPhone = typeof body?.customerPhone === "string" ? body.customerPhone.trim() : "";
         const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
+        const coordinates = parseDeliveryCoordinates(body?.deliveryLatitude, body?.deliveryLongitude);
 
         if (!vendorId) {
           return jsonResponse(request, { error: "Missing vendor" }, 400);
+        }
+        if (!coordinates.ok) {
+          return jsonResponse(request, { error: coordinates.error }, 400);
         }
 
         if (await tooManyRequests("quote", request, 60, 60)) {
@@ -2015,7 +2236,9 @@ export default {
           vendorId,
           deliveryZone,
           courierTier,
-          qtyByProductId
+          qtyByProductId,
+          deliveryLatitude: coordinates.latitude,
+          deliveryLongitude: coordinates.longitude
         });
         if (!quote.ok) {
           return jsonResponse(request, { error: quote.error }, quote.status);
@@ -2036,6 +2259,10 @@ export default {
           vendorName: quote.vendor.name,
           subtotal: quote.subtotal,
           deliveryFee: quote.deliveryFee,
+          deliveryDistanceKm: quote.deliveryDistanceKm,
+          deliveryRoadDistanceKm: quote.deliveryRoadDistanceKm,
+          deliveryFeeBreakdown: quote.deliveryFeeBreakdown,
+          deliveryPricingSource: quote.deliveryPricingSource,
           platformFee: PLATFORM_FEE_NAIRA,
           totalAmount,
           discountNaira,
@@ -2088,6 +2315,10 @@ export default {
           amountNaira: prepared.amountNaira,
           subtotal: prepared.subtotal,
           deliveryFee: prepared.deliveryFee,
+          deliveryDistanceKm: prepared.deliveryDistanceKm,
+          deliveryRoadDistanceKm: prepared.deliveryRoadDistanceKm,
+          deliveryFeeBreakdown: prepared.deliveryFeeBreakdown,
+          deliveryPricingSource: prepared.deliveryPricingSource,
           discountNaira: prepared.discountNaira,
           platformFee: prepared.platformFee,
           totalAmount: prepared.totalAmount,
@@ -2189,9 +2420,13 @@ export default {
         const giftMessage = typeof body?.giftMessage === "string" ? body.giftMessage.trim().slice(0, 240) : "";
         const referralCode = normalizeReferralCode(body?.referralCode || body?.ref);
         const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
+        const coordinates = parseDeliveryCoordinates(body?.deliveryLatitude, body?.deliveryLongitude);
 
         if (!isValidReference(reference) || !vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
           return jsonResponse(request, { error: "Missing or invalid checkout fields" }, 400);
+        }
+        if (!coordinates.ok) {
+          return jsonResponse(request, { error: coordinates.error }, 400);
         }
         if (isGift && (!recipientName || !recipientPhone)) {
           return jsonResponse(request, { error: "Recipient name and phone are required for a gift order" }, 400);
@@ -2224,7 +2459,9 @@ export default {
           vendorId,
           deliveryZone,
           courierTier,
-          qtyByProductId
+          qtyByProductId,
+          deliveryLatitude: coordinates.latitude,
+          deliveryLongitude: coordinates.longitude
         });
         if (!quote.ok) {
           return jsonResponse(request, { error: quote.error }, quote.status);
@@ -2376,6 +2613,8 @@ export default {
           console.warn("order settlement patch skipped:", settlementErr);
         }
 
+        await patchOrderDeliveryPricing(env, sbHeaders, reference, quote);
+
         if (sellerNote) {
           try {
             const noteRes = await fetch(
@@ -2425,6 +2664,10 @@ export default {
           deliveryCode,
           subtotal,
           deliveryFee,
+          deliveryDistanceKm: quote.deliveryDistanceKm,
+          deliveryRoadDistanceKm: quote.deliveryRoadDistanceKm,
+          deliveryFeeBreakdown: quote.deliveryFeeBreakdown,
+          deliveryPricingSource: quote.deliveryPricingSource,
           discountNaira,
           platformFee: PLATFORM_FEE_NAIRA,
           vendorCommissionNaira,

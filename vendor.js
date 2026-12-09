@@ -319,6 +319,10 @@ async function checkSession() {
   document.getElementById("sZone").value = myVendor.zone;
   document.getElementById("sTime").value = myVendor.prep_time;
   document.getElementById("sBio").value = myVendor.bio;
+  document.getElementById("sLat").value = myVendor.latitude ?? "";
+  document.getElementById("sLng").value = myVendor.longitude ?? "";
+  document.getElementById("sRadius").value = myVendor.max_delivery_radius_km ?? 15;
+  updateVendorGpsStatus();
   document.getElementById("sAcctNum").value = myVendor.payout_acct_number || "";
   document.getElementById("sAcctName").value = myVendor.payout_acct_name || "";
   document.getElementById("sAccepting").value = myVendor.is_accepting_orders === false ? "false" : "true";
@@ -381,6 +385,74 @@ async function uploadImage(file, folder) {
   return data.publicUrl;
 }
 
+function readVendorCoordinates() {
+  const radiusRaw = document.getElementById("sRadius").value.trim();
+  const radius = radiusRaw === "" ? 15 : Number(radiusRaw);
+  if (!Number.isFinite(radius) || radius <= 0 || radius > 100) {
+    return { ok: false, error: "Delivery radius must be between 1 and 100 km." };
+  }
+  const latRaw = document.getElementById("sLat").value.trim();
+  const lngRaw = document.getElementById("sLng").value.trim();
+  if (!latRaw && !lngRaw) return { ok: true, latitude: null, longitude: null, radius };
+  if (!latRaw || !lngRaw) {
+    return { ok: false, error: "Enter both pickup latitude and longitude." };
+  }
+  const latitude = Number(latRaw);
+  const longitude = Number(lngRaw);
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    return { ok: false, error: "Latitude must be between -90 and 90." };
+  }
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    return { ok: false, error: "Longitude must be between -180 and 180." };
+  }
+  return { ok: true, latitude, longitude, radius };
+}
+
+function updateVendorGpsStatus() {
+  const status = document.getElementById("sGpsStatus");
+  if (!status) return;
+  const coords = readVendorCoordinates();
+  if (!coords.ok) {
+    status.textContent = coords.error;
+  } else if (coords.latitude === null) {
+    status.textContent = "Coordinates not set · base fee fallback";
+  } else {
+    status.textContent = `GPS pricing active · ${coords.radius} km radius`;
+  }
+}
+
+function useVendorCurrentLocation() {
+  if (!navigator.geolocation) {
+    showToast("Location is not available in this browser. Enter coordinates manually.", "warning");
+    return;
+  }
+  const btn = document.getElementById("sUseLocationBtn");
+  const resetButton = () => {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Use my current location";
+    }
+  };
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Locating...";
+  }
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      document.getElementById("sLat").value = Number(position.coords.latitude).toFixed(6);
+      document.getElementById("sLng").value = Number(position.coords.longitude).toFixed(6);
+      updateVendorGpsStatus();
+      showToast("Pickup location captured.", "success");
+      resetButton();
+    },
+    () => {
+      showToast("Could not read your location. Enter coordinates manually.", "warning");
+      resetButton();
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+  );
+}
+
 async function saveStore() {
   const name = document.getElementById("sName").value.trim();
   let handle = document.getElementById("sHandle").value.trim();
@@ -402,9 +474,14 @@ async function saveStore() {
   const workingDays = Array.from(document.querySelectorAll("#sWorkingDays input[data-day]:checked"))
     .map(input => Number(input.getAttribute("data-day")));
   const bannerFile = document.getElementById("sBannerFile").files[0];
+  const vendorCoords = readVendorCoordinates();
 
   if (!name || !handle) {
     showToast("Store Name and @Handle are required.", "warning");
+    return;
+  }
+  if (!vendorCoords.ok) {
+    showToast(vendorCoords.error, "warning");
     return;
   }
   if (!myVendor && (acctNum.length !== 10 || !acctName)) {
@@ -475,6 +552,9 @@ async function saveStore() {
     zone,
     prep_time: prepTime,
     delivery_fee: fee,
+    latitude: vendorCoords.latitude,
+    longitude: vendorCoords.longitude,
+    max_delivery_radius_km: vendorCoords.radius ?? 15,
     banner_url: bannerUrl,
     payout_bank: bankLabel,
     payout_acct_number: effectiveAcctNum,
@@ -494,6 +574,7 @@ async function saveStore() {
   let { error } = await saveStoreRow(payload);
   let availabilitySkipped = false;
   let payoutNumberSkipped = false;
+  let gpsSkipped = false;
   let saveRow = { ...payload };
 
   while (error) {
@@ -514,6 +595,13 @@ async function saveStore() {
       availabilitySkipped = true;
       changed = true;
     }
+    if (/latitude|longitude|max_delivery_radius_km/i.test(message)) {
+      delete retry.latitude;
+      delete retry.longitude;
+      delete retry.max_delivery_radius_km;
+      gpsSkipped = true;
+      changed = true;
+    }
 
     if (!changed) break;
     saveRow = retry;
@@ -532,6 +620,9 @@ async function saveStore() {
   }
   if (availabilitySkipped) {
     saveWarnings.push("your availability settings were not saved");
+  }
+  if (gpsSkipped) {
+    saveWarnings.push("your GPS pickup location was not saved");
   }
 
   if (saveWarnings.length) {
@@ -952,6 +1043,10 @@ document.getElementById("tMenu").addEventListener("click", () => showTab("menu")
 document.getElementById("tStore").addEventListener("click", () => showTab("store"));
 document.getElementById("saveProdBtn").addEventListener("click", addProduct);
 document.getElementById("saveStoreBtn").addEventListener("click", saveStore);
+document.getElementById("sUseLocationBtn").addEventListener("click", useVendorCurrentLocation);
+["sLat", "sLng", "sRadius"].forEach(id => {
+  document.getElementById(id).addEventListener("input", updateVendorGpsStatus);
+});
 
 if (db) {
   db.auth.onAuthStateChange((event, session) => {

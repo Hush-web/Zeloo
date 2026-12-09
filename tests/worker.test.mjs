@@ -309,6 +309,7 @@ await withFetch(
 let rpcBody = null;
 let settlementPatchBody = null;
 let sellerNotePatchBody = null;
+let pricingPatchBody = null;
 await withFetch(
   async (url, opts = {}) => {
     const s = String(url);
@@ -320,6 +321,7 @@ await withFetch(
       if (opts.method === "PATCH") {
         const patch = JSON.parse(opts.body);
         if ("seller_note" in patch) sellerNotePatchBody = patch;
+        else if ("delivery_fee_breakdown" in patch || "delivery_distance_km" in patch) pricingPatchBody = patch;
         else settlementPatchBody = patch;
         return new Response(null, { status: 204 });
       }
@@ -355,6 +357,12 @@ await withFetch(
       sellerNotePatchBody?.seller_note === "Less pepper, extra napkins",
       JSON.stringify(sellerNotePatchBody)
     );
+    check(
+      "checkout stores fallback delivery breakdown",
+      pricingPatchBody?.delivery_fee_breakdown?.source === "vendor_base_fallback" &&
+        pricingPatchBody?.delivery_distance_km === undefined,
+      JSON.stringify(pricingPatchBody)
+    );
   }
 );
 
@@ -387,9 +395,10 @@ await withFetch(
       "checkout still succeeds when seller_note column is missing",
       res.status === 200 &&
         body.ok === true &&
-        noteFallbackPatches.length === 2 &&
+        noteFallbackPatches.length === 3 &&
         !("seller_note" in noteFallbackPatches[0]) &&
-        "seller_note" in noteFallbackPatches[1],
+        "delivery_fee_breakdown" in noteFallbackPatches[1] &&
+        "seller_note" in noteFallbackPatches[2],
       JSON.stringify(noteFallbackPatches)
     );
   }
@@ -478,6 +487,48 @@ await withFetch(
         pendingInsert?.payload?.verifiedItems?.length === 1 &&
         /^\d{6}$/.test(pendingInsert?.payload?.deliveryCode || ""),
       JSON.stringify({ body, pendingInsert })
+    );
+  }
+);
+
+let gpsPendingInsert = null;
+await withFetch(
+  async (url, opts = {}) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) {
+      return json([{ ...vendor, latitude: 7.6211, longitude: 5.2214, max_delivery_radius_km: 15 }]);
+    }
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("/rest/v1/orders?select=id&dispatch_status=eq.delivered")) return json([]);
+    if (s.includes("/rest/v1/zelo_delivery_credits")) return json([]);
+    if (s.includes("/rest/v1/zelo_pending_checkouts") && opts.method === "POST") {
+      gpsPendingInsert = JSON.parse(opts.body);
+      return new Response(null, { status: 201 });
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout/init", {
+      method: "POST",
+      body: JSON.stringify({
+        ...basePayload,
+        deliveryLatitude: 7.6211,
+        deliveryLongitude: 5.2214
+      }),
+      env
+    });
+    body = await res.json();
+    check(
+      "checkout init freezes GPS distance and breakdown",
+      res.status === 200 &&
+        body.ok === true &&
+        body.deliveryPricingSource === "gps" &&
+        body.deliveryDistanceKm === 0 &&
+        body.deliveryFeeBreakdown?.source === "gps" &&
+        gpsPendingInsert?.payload?.deliveryPricingSource === "gps" &&
+        gpsPendingInsert?.payload?.deliveryFeeBreakdown?.source === "gps" &&
+        gpsPendingInsert?.amount_naira === 1950,
+      JSON.stringify({ body, gpsPendingInsert })
     );
   }
 );
@@ -574,6 +625,10 @@ const pendingPayload = {
   totalAmount: 1300,
   subtotal: 1000,
   deliveryFee: 0,
+  deliveryDistanceKm: 3.456,
+  deliveryRoadDistanceKm: 4.666,
+  deliveryFeeBreakdown: { source: "gps", deliveryFeeNaira: 0 },
+  deliveryPricingSource: "gps",
   vendorCommissionNaira: 150,
   vendorPayoutNaira: 850,
   courierName: "Standard Bike Dispatch (Ado Ekiti • Campus)",
@@ -599,6 +654,7 @@ const pendingRow = {
 
 let webhookRpcBody = null;
 let completedPendingPatch = null;
+let webhookPricingPatch = null;
 await withFetch(
   async (url, opts = {}) => {
     const s = String(url);
@@ -610,7 +666,13 @@ await withFetch(
       return json([pendingRow]);
     }
     if (s.includes("/rest/v1/orders?paystack_ref=")) {
-      if (opts.method === "PATCH") return new Response(null, { status: 204 });
+      if (opts.method === "PATCH") {
+        const patch = JSON.parse(opts.body);
+        if ("delivery_distance_km" in patch || "delivery_fee_breakdown" in patch) {
+          webhookPricingPatch = patch;
+        }
+        return new Response(null, { status: 204 });
+      }
       return json([]);
     }
     if (s.includes("/rpc/create_zelo_order")) {
@@ -644,8 +706,10 @@ await withFetch(
         completedPendingPatch?.status === "completed" &&
         completedPendingPatch?.order_code === "ZLO-123456" &&
         completedPendingPatch?.response?.deliveryCode === "654321" &&
-        completedPendingPatch?.paystack_transaction_id === 12345,
-      JSON.stringify({ body, webhookRpcBody, completedPendingPatch })
+        completedPendingPatch?.paystack_transaction_id === 12345 &&
+        webhookPricingPatch?.delivery_distance_km === 3.456 &&
+        webhookPricingPatch?.delivery_fee_breakdown?.source === "gps",
+      JSON.stringify({ body, webhookRpcBody, completedPendingPatch, webhookPricingPatch })
     );
   }
 );
@@ -904,6 +968,142 @@ for (const scenario of [
     }
   );
 }
+
+const gpsVendor = {
+  ...quoteVendor,
+  latitude: 7.6211,
+  longitude: 5.2214,
+  max_delivery_radius_km: 15
+};
+
+for (const scenario of [
+  {
+    name: "GPS quote charges the 2 km base fee at the pickup point",
+    buyerLat: 7.6211,
+    buyerLng: 5.2214,
+    expectedDelivery: 650,
+    expectedTotal: 2950,
+    expectedDistance: 0
+  },
+  {
+    name: "GPS quote rounds road distance fee up to the nearest 50 naira",
+    buyerLat: 7.6391,
+    buyerLng: 5.2214,
+    expectedDelivery: 750,
+    expectedTotal: 3050
+  }
+]) {
+  await withFetch(
+    async (url) => {
+      const s = String(url);
+      if (s.includes("/rest/v1/vendors")) return json([gpsVendor]);
+      if (s.includes("/rest/v1/products")) return json([product]);
+      return json({}, 404);
+    },
+    async () => {
+      res = await call("/api/quote", {
+        method: "POST",
+        body: JSON.stringify({
+          ...quoteBody,
+          deliveryLatitude: scenario.buyerLat,
+          deliveryLongitude: scenario.buyerLng
+        }),
+        env: quoteEnv
+      });
+      body = await res.json();
+      check(
+        scenario.name,
+        res.status === 200 &&
+          body.deliveryFee === scenario.expectedDelivery &&
+          body.totalAmount === scenario.expectedTotal &&
+          body.deliveryPricingSource === "gps" &&
+          body.deliveryFeeBreakdown?.source === "gps",
+        JSON.stringify(body)
+      );
+      if (scenario.expectedDistance !== undefined) {
+        check(
+          "GPS quote reports straight-line distance",
+          body.deliveryDistanceKm === scenario.expectedDistance,
+          JSON.stringify(body)
+        );
+      }
+    }
+  );
+}
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([gpsVendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/quote", {
+      method: "POST",
+      body: JSON.stringify({
+        ...quoteBody,
+        deliveryLatitude: 7.8211,
+        deliveryLongitude: 5.2214
+      }),
+      env: quoteEnv
+    });
+    body = await res.json();
+    check(
+      "GPS quote rejects addresses outside the vendor radius",
+      res.status === 400 && /radius/i.test(body.error || ""),
+      `status ${res.status} ${JSON.stringify(body)}`
+    );
+
+    res = await call("/api/quote", {
+      method: "POST",
+      body: JSON.stringify(quoteBody),
+      env: quoteEnv
+    });
+    body = await res.json();
+    check(
+      "GPS quote requires buyer coordinates",
+      res.status === 400 && /location/i.test(body.error || ""),
+      `status ${res.status} ${JSON.stringify(body)}`
+    );
+
+    res = await call("/api/quote", {
+      method: "POST",
+      body: JSON.stringify({ ...quoteBody, deliveryLatitude: 7.6211, deliveryLongitude: 999 }),
+      env: quoteEnv
+    });
+    check("GPS quote rejects invalid coordinates", res.status === 400, `status ${res.status}`);
+  }
+);
+
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([quoteVendor]);
+    if (s.includes("/rest/v1/products")) return json([product]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/quote", {
+      method: "POST",
+      body: JSON.stringify({
+        ...quoteBody,
+        deliveryLatitude: 7.6211,
+        deliveryLongitude: 5.2214
+      }),
+      env: quoteEnv
+    });
+    body = await res.json();
+    check(
+      "quote keeps base-fee fallback when vendor has no coordinates",
+      res.status === 200 &&
+        body.deliveryFee === 500 &&
+        body.deliveryPricingSource === "vendor_base_fallback" &&
+        body.deliveryDistanceKm === null,
+      JSON.stringify(body)
+    );
+  }
+);
 
 await withFetch(
   async (url) => {

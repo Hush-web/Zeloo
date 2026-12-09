@@ -761,6 +761,16 @@ function renderVendorDetail() {
           <dd>${escapeHtml(hours)}</dd>
         </div>
         <div>
+          <dt>GPS pickup</dt>
+          <dd>${store.latitude != null && store.longitude != null
+            ? `${escapeHtml(Number(store.latitude).toFixed(6))}, ${escapeHtml(Number(store.longitude).toFixed(6))}`
+            : "Not set · base fee fallback"}</dd>
+        </div>
+        <div>
+          <dt>Delivery radius</dt>
+          <dd>${escapeHtml(String(store.max_delivery_radius_km ?? 15))} km</dd>
+        </div>
+        <div>
           <dt>Payout bank</dt>
           <dd>${escapeHtml(store.payout_bank || "Bank not set")}</dd>
         </div>

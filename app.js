@@ -67,6 +67,202 @@ function workerBase() {
   return String(cfg.WORKER_URL || "").replace(/\/+$/, "");
 }
 
+let locationAccuracyMeters = null;
+let latestServerQuote = null;
+let latestQuoteError = null;
+let quoteTimer = null;
+
+function getDeliveryCoordinates() {
+  const latEl = document.getElementById("deliveryLat");
+  const lngEl = document.getElementById("deliveryLng");
+  const latRaw = latEl ? latEl.value.trim() : "";
+  const lngRaw = lngEl ? lngEl.value.trim() : "";
+  if (!latRaw && !lngRaw) {
+    return { ok: true, latitude: null, longitude: null, missing: true };
+  }
+  if (!latRaw || !lngRaw) {
+    return { ok: false, error: "Enter both latitude and longitude." };
+  }
+  const latitude = Number(latRaw);
+  const longitude = Number(lngRaw);
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+    return { ok: false, error: "Latitude must be between -90 and 90." };
+  }
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    return { ok: false, error: "Longitude must be between -180 and 180." };
+  }
+  return { ok: true, latitude, longitude, missing: false };
+}
+
+function updateLocationStatus(message) {
+  const status = document.getElementById("locationStatus");
+  if (status) status.textContent = message;
+}
+
+function setDeliveryCoordinateInputs(latitude, longitude) {
+  const latEl = document.getElementById("deliveryLat");
+  const lngEl = document.getElementById("deliveryLng");
+  if (latEl) latEl.value = Number(latitude).toFixed(6);
+  if (lngEl) lngEl.value = Number(longitude).toFixed(6);
+  latestServerQuote = null;
+  latestQuoteError = null;
+  syncCart({ skipServerQuote: true });
+  scheduleServerQuote(0);
+}
+
+function useCurrentLocation() {
+  if (!navigator.geolocation) {
+    updateLocationStatus("This browser does not support location. Enter coordinates manually.");
+    showToast("Location is not available in this browser.", "warning");
+    return;
+  }
+  updateLocationStatus("Getting your current location...");
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      const { latitude, longitude, accuracy } = position.coords;
+      locationAccuracyMeters = Number(accuracy) || null;
+      setDeliveryCoordinateInputs(latitude, longitude);
+      const accuracyText = locationAccuracyMeters
+        ? ` (+/- ${Math.round(locationAccuracyMeters)}m)`
+        : "";
+      updateLocationStatus(`Location captured${accuracyText}. You can adjust the coordinates below.`);
+      showToast("Location captured for delivery pricing.", "success");
+    },
+    (error) => {
+      const message = error?.code === 1
+        ? "Location permission was blocked. Enter coordinates manually or allow access."
+        : "Could not read your location. Enter coordinates manually or try again.";
+      updateLocationStatus(message);
+      showToast(message, "warning");
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+  );
+}
+
+function clearDeliveryLocation() {
+  const latEl = document.getElementById("deliveryLat");
+  const lngEl = document.getElementById("deliveryLng");
+  if (latEl) latEl.value = "";
+  if (lngEl) lngEl.value = "";
+  locationAccuracyMeters = null;
+  latestServerQuote = null;
+  latestQuoteError = null;
+  updateLocationStatus("Set your location so Zelo can verify the delivery distance.");
+  syncCart({ skipServerQuote: true });
+}
+
+function onManualCoordinatesChanged() {
+  locationAccuracyMeters = null;
+  const coords = getDeliveryCoordinates();
+  latestServerQuote = null;
+  latestQuoteError = null;
+  if (!coords.ok) {
+    updateLocationStatus(coords.error);
+    syncCart({ skipServerQuote: true });
+    return;
+  }
+  updateLocationStatus(coords.missing
+    ? "Set your location so Zelo can verify the delivery distance."
+    : "Manual coordinates set.");
+  syncCart({ skipServerQuote: true });
+  scheduleServerQuote();
+}
+
+function currentQuoteKey() {
+  const coords = getDeliveryCoordinates();
+  const itemsKey = cart
+    .map(item => `${item.id}:${item.qty}`)
+    .sort()
+    .join(",");
+  const lat = coords.ok && coords.latitude !== null ? coords.latitude.toFixed(6) : "";
+  const lng = coords.ok && coords.longitude !== null ? coords.longitude.toFixed(6) : "";
+  const zone = document.getElementById("custZone")?.value || "";
+  const tier = document.getElementById("courierTier")?.value || "standard";
+  const email = document.getElementById("custEmail")?.value.trim() || "";
+  const phone = document.getElementById("custPhone")?.value.trim() || "";
+  return [
+    cart[0]?.vendor_id || "",
+    zone,
+    tier,
+    itemsKey,
+    lat,
+    lng,
+    groupCartToken || "",
+    email,
+    phone,
+    activeReferralCode || ""
+  ].join("|");
+}
+
+function getMatchedServerQuote() {
+  if (!latestServerQuote) return null;
+  return latestServerQuote.key === currentQuoteKey() ? latestServerQuote.data : null;
+}
+
+function scheduleServerQuote(delay = 650) {
+  if (quoteTimer) clearTimeout(quoteTimer);
+  quoteTimer = setTimeout(() => {
+    quoteTimer = null;
+    refreshServerQuote();
+  }, delay);
+}
+
+async function refreshServerQuote({ silent = true } = {}) {
+  const workerUrl = workerBase();
+  if (!workerUrl || cart.length === 0) {
+    latestServerQuote = null;
+    latestQuoteError = null;
+    syncCart({ skipServerQuote: true });
+    return;
+  }
+
+  const coords = getDeliveryCoordinates();
+  const requestKey = currentQuoteKey();
+  if (!coords.ok) {
+    latestServerQuote = null;
+    latestQuoteError = { key: requestKey, message: coords.error };
+    syncCart({ skipServerQuote: true });
+    return;
+  }
+
+  try {
+    const res = await fetch(`${workerUrl}/api/quote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        vendorId: cart[0].vendor_id,
+        deliveryZone: document.getElementById("custZone")?.value || "",
+        courierTier: document.getElementById("courierTier")?.value || "standard",
+        items: cart.map(item => ({ id: item.id, qty: item.qty })),
+        groupCartToken: groupCartToken || "",
+        customerEmail: document.getElementById("custEmail")?.value.trim() || "",
+        customerPhone: document.getElementById("custPhone")?.value.trim() || "",
+        referralCode: activeReferralCode || "",
+        deliveryLatitude: coords.latitude,
+        deliveryLongitude: coords.longitude
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Could not calculate delivery fee (${res.status})`);
+    }
+    if (requestKey !== currentQuoteKey()) return;
+    latestServerQuote = { key: requestKey, data };
+    latestQuoteError = null;
+  } catch (err) {
+    if (requestKey === currentQuoteKey()) {
+      latestServerQuote = null;
+      latestQuoteError = {
+        key: requestKey,
+        message: friendlyError(err, "Could not calculate delivery fee.")
+      };
+    }
+    if (!silent) showToast(friendlyError(err, "Could not calculate delivery fee."), "warning");
+  } finally {
+    syncCart({ skipServerQuote: true });
+  }
+}
+
 function copyText(text, message = "Copied") {
   const value = String(text || "");
   if (!value) return;
@@ -101,6 +297,8 @@ function saveOrderToHistory(order, meta) {
     items: meta.items || [],
     subtotal: Number(order.subtotal || 0),
     delivery_fee: Number(order.deliveryFee || 0),
+    delivery_distance_km: order.deliveryDistanceKm ?? null,
+    delivery_fee_breakdown: order.deliveryFeeBreakdown || null,
     total: Number(order.totalAmount || 0),
     seller_note: meta.sellerNote || "",
     delivery_address: meta.deliveryAddress || "",
@@ -137,6 +335,7 @@ function renderOrderHistory() {
           <span class="status-badge">${order.is_gift ? "Gift Drop" : "Order"}</span>
         </div>
         <div style="font-size:12px;color:var(--muted);margin-top:7px;">${items || "Items saved"}</div>
+        ${order.delivery_distance_km != null ? `<div style="font-size:11px;color:var(--muted);margin-top:3px;">📏 Delivery distance: ${Number(order.delivery_distance_km).toFixed(1)} km</div>` : ""}
         ${order.seller_note ? `<div style="font-size:11px;color:#92400E;margin-top:5px;">Note: ${escapeHtml(order.seller_note)}</div>` : ""}
         <div class="order-actions">
           <button type="button" class="mini-btn" data-track-code="${escapeHtml(order.code)}" data-track-email="${escapeHtml(order.email)}">Track</button>
@@ -260,6 +459,17 @@ function applyLandmark(index) {
     zone.value = item.zone;
     syncZoneFromCheckout();
   }
+  const hasCoordinates = item.latitude !== null && item.latitude !== undefined &&
+    item.longitude !== null && item.longitude !== undefined;
+  const latitude = hasCoordinates ? Number(item.latitude) : NaN;
+  const longitude = hasCoordinates ? Number(item.longitude) : NaN;
+  if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+    setDeliveryCoordinateInputs(latitude, longitude);
+    updateLocationStatus("Saved landmark coordinates applied.");
+  } else {
+    latestServerQuote = null;
+    syncCart();
+  }
   showToast(`${item.label || "Landmark"} filled in.`, "success");
 }
 
@@ -268,9 +478,15 @@ async function syncLandmarksFromCloud() {
   try {
     const { data: sessionData } = await db.auth.getSession();
     if (!sessionData?.session?.user) return;
-    const { data, error } = await db.from("zelo_saved_landmarks")
-      .select("label,address,zone")
+    let result = await db.from("zelo_saved_landmarks")
+      .select("label,address,zone,latitude,longitude")
       .order("created_at", { ascending: false });
+    if (result.error) {
+      result = await db.from("zelo_saved_landmarks")
+        .select("label,address,zone")
+        .order("created_at", { ascending: false });
+    }
+    const { data, error } = result;
     if (error || !Array.isArray(data)) return;
     const merged = [...data, ...landmarks].filter((item, index, all) =>
       all.findIndex(other => other.label === item.label && other.address === item.address) === index
@@ -298,7 +514,16 @@ async function saveCurrentLandmark() {
     confirmText: "Save landmark"
   });
   if (label === null) return;
-  const entry = { label: String(label || "Custom").trim().slice(0, 30) || "Custom", address: addr, zone };
+  const coords = getDeliveryCoordinates();
+  const entry = {
+    label: String(label || "Custom").trim().slice(0, 30) || "Custom",
+    address: addr,
+    zone
+  };
+  if (coords.ok && coords.latitude !== null && coords.longitude !== null) {
+    entry.latitude = coords.latitude;
+    entry.longitude = coords.longitude;
+  }
   landmarks = [entry, ...(landmarks || []).filter(item => !(item.label === entry.label && item.address === entry.address))].slice(0, 10);
   writeJson(LS_LANDMARKS, landmarks);
   renderLandmarks();
@@ -309,12 +534,19 @@ async function saveCurrentLandmark() {
     const { data: sessionData } = await db.auth.getSession();
     const user = sessionData?.session?.user;
     if (!user) return;
-    await db.from("zelo_saved_landmarks").upsert({
+    const baseRow = {
       user_id: user.id,
       label: entry.label,
       address: entry.address,
       zone: entry.zone
+    };
+    let saved = await db.from("zelo_saved_landmarks").upsert({
+      ...baseRow,
+      ...(entry.latitude != null ? { latitude: entry.latitude, longitude: entry.longitude } : {})
     }, { onConflict: "user_id,label,address" });
+    if (saved.error && entry.latitude != null) {
+      await db.from("zelo_saved_landmarks").upsert(baseRow, { onConflict: "user_id,label,address" });
+    }
   } catch (_) {}
 }
 
@@ -720,8 +952,12 @@ function bindControls() {
   });
   byId("landmarkSelect")?.addEventListener("change", (event) => applyLandmark(event.target.value));
   byId("saveLandmarkBtn")?.addEventListener("click", saveCurrentLandmark);
-  byId("custEmail")?.addEventListener("change", refreshPerks);
-  byId("custPhone")?.addEventListener("change", refreshPerks);
+  byId("useLocationBtn")?.addEventListener("click", useCurrentLocation);
+  byId("clearLocationBtn")?.addEventListener("click", clearDeliveryLocation);
+  byId("deliveryLat")?.addEventListener("input", onManualCoordinatesChanged);
+  byId("deliveryLng")?.addEventListener("input", onManualCoordinatesChanged);
+  byId("custEmail")?.addEventListener("change", () => { refreshPerks(); scheduleServerQuote(); });
+  byId("custPhone")?.addEventListener("change", () => { refreshPerks(); scheduleServerQuote(); });
   byId("groupMemberName")?.addEventListener("input", (event) => {
     groupMemberName = event.target.value.trim().slice(0, 60);
     localStorage.setItem(LS_GROUP_NAME, groupMemberName);
@@ -1079,6 +1315,20 @@ async function addItem(id, instantBuy) {
     express: { name: "Priority Dispatch", add: 400 },
     bulk: { name: "Bulk / Heavy Parcel", add: 700 }
   };
+  const serverQuote = getMatchedServerQuote();
+  if (serverQuote) {
+    return {
+      fee: Number(serverQuote.deliveryFee) || 0,
+      discountNaira: Number(serverQuote.discountNaira) || 0,
+      totalAmount: Number(serverQuote.totalAmount) || 0,
+      courierName: serverQuote.courierName || "3rd-Party Dispatch",
+      deliveryDistanceKm: serverQuote.deliveryDistanceKm ?? null,
+      deliveryRoadDistanceKm: serverQuote.deliveryRoadDistanceKm ?? null,
+      deliveryPricingSource: serverQuote.deliveryPricingSource || null,
+      server: true
+    };
+  }
+
   // Prefer the live vendor row over the cart snapshot so a vendor fee change
   // is reflected immediately, even if the bag was saved earlier.
   const liveVendor = cart.length > 0
@@ -1090,16 +1340,27 @@ async function addItem(id, instantBuy) {
   const hasVendorFee = rawVendorFee !== null && rawVendorFee !== undefined && rawVendorFee !== "" && !Number.isNaN(Number(rawVendorFee));
   const baseFee = hasVendorFee ? Math.max(0, Math.round(Number(rawVendorFee))) : DEFAULT_VENDOR_DELIVERY_FEE_NAIRA;
   const tInfo = tierConfig[tier] || tierConfig.standard;
-  return { fee: baseFee + tInfo.add, courierName: `${tInfo.name} (${zone})` };
+  return {
+    fee: baseFee + tInfo.add,
+    courierName: `${tInfo.name} (${zone})`,
+    deliveryDistanceKm: null,
+    deliveryRoadDistanceKm: null,
+    deliveryPricingSource: "local_estimate",
+    server: false
+  };
 }
 
-  function syncCart() {
+  function syncCart(options = {}) {
     const qty = cart.reduce((s, i) => s + i.qty, 0);
     const sub = cart.reduce((s, i) => s + i.price * i.qty, 0);
     const quote = getCourierQuote();
     const fee = qty > 0 ? quote.fee : 0;
+    const discount = qty > 0 ? Number(quote.discountNaira || 0) : 0;
     const platFee = qty > 0 ? PLATFORM_FEE_NAIRA : 0;
-    const grandTotal = sub + fee + platFee;
+    const quotedTotal = Number(quote.totalAmount);
+    const grandTotal = qty > 0
+      ? (Number.isFinite(quotedTotal) && quotedTotal > 0 ? quotedTotal : sub + fee + platFee)
+      : 0;
     const liveVendor = cart.length > 0
       ? vendors.find(v => String(v.id) === String(cart[0].vendor_id))
       : null;
@@ -1120,8 +1381,44 @@ async function addItem(id, instantBuy) {
     document.getElementById("platFeeText").textContent = `₦${platFee.toLocaleString()}`;
     document.getElementById("payTotal").textContent = grandTotal.toLocaleString();
     document.getElementById("btnPayTotal").textContent = grandTotal.toLocaleString();
-  const discountRow = document.getElementById("discountRow");
-  if (discountRow) discountRow.style.display = "none";
+
+    const discountRow = document.getElementById("discountRow");
+    if (discountRow) discountRow.style.display = discount > 0 ? "flex" : "none";
+    const discountText = document.getElementById("discountText");
+    if (discountText) discountText.textContent = discount.toLocaleString();
+
+    const distanceEl = document.getElementById("deliveryDistanceText");
+    if (distanceEl) {
+      if (quote.deliveryDistanceKm !== null && quote.deliveryDistanceKm !== undefined) {
+        const displayKm = quote.deliveryRoadDistanceKm ?? quote.deliveryDistanceKm;
+        distanceEl.textContent = `${Number(displayKm).toFixed(1)} km`;
+      } else if (quote.deliveryPricingSource === "vendor_base_fallback") {
+        distanceEl.textContent = "Store base fee";
+      } else {
+        distanceEl.textContent = "—";
+      }
+    }
+
+    const quoteNote = document.getElementById("deliveryQuoteNote");
+    if (quoteNote) {
+      const quoteKey = currentQuoteKey();
+      const quoteError = latestQuoteError && latestQuoteError.key === quoteKey
+        ? latestQuoteError.message
+        : "";
+      if (quoteError) {
+        quoteNote.textContent = quoteError;
+      } else if (quote.server && quote.deliveryPricingSource === "gps") {
+        const displayKm = quote.deliveryRoadDistanceKm ?? quote.deliveryDistanceKm;
+        quoteNote.textContent = `Road distance about ${Number(displayKm).toFixed(1)} km. Fee includes distance and selected speed.`;
+      } else if (quote.server && quote.deliveryPricingSource === "vendor_base_fallback") {
+        quoteNote.textContent = "This store has not set GPS pickup coordinates yet; its base delivery fee is being used.";
+      } else if (qty > 0) {
+        quoteNote.textContent = "Set your delivery location to see the distance-based delivery fee.";
+      } else {
+        quoteNote.textContent = "";
+      }
+    }
+
   document.getElementById("sheetItems").innerHTML = cart.map(i => `
     <div class="cart-item-row">
       <div style="flex:1; min-width:0;">
@@ -1137,6 +1434,8 @@ async function addItem(id, instantBuy) {
       <button class="del-btn" data-qty-id="${escapeHtml(i.group_item_id || i.id)}" data-delta="${-Number(i.qty)}">✕</button>
     </div>
   `).join("");
+
+    if (!options.skipServerQuote && qty > 0) scheduleServerQuote();
 }
 
 function openCheckout() {
@@ -1144,6 +1443,7 @@ function openCheckout() {
   document.getElementById("sheetBg").style.display = "flex";
   renderLoyaltyBox(lastLoyalty, lastPerks?.availableCreditNaira || 0, 0);
   if (document.getElementById("custEmail")?.value.trim()) refreshPerks();
+  scheduleServerQuote(0);
 }
 function closeCheckout() { document.getElementById("sheetBg").style.display = "none"; }
 
@@ -1178,9 +1478,14 @@ async function triggerPaystack() {
   const recipientName = document.getElementById("recipientName")?.value.trim() || "";
   const recipientPhone = document.getElementById("recipientPhone")?.value.trim() || "";
   const giftMessage = document.getElementById("giftMessage")?.value.trim().slice(0, 240) || "";
+  const deliveryLocation = getDeliveryCoordinates();
 
   if (!name || !phone || !email || !addr) {
     showToast("Please enter your Name, Phone Number, Email, and Delivery Address.", "warning");
+    return;
+  }
+  if (!deliveryLocation.ok) {
+    showToast(deliveryLocation.error, "warning");
     return;
   }
   if (isGift && (!recipientName || !recipientPhone)) {
@@ -1201,6 +1506,8 @@ async function triggerPaystack() {
     customerEmail: email,
     deliveryZone: zone,
     deliveryAddress: addr,
+    deliveryLatitude: deliveryLocation.latitude,
+    deliveryLongitude: deliveryLocation.longitude,
     riderNote: note,
     sellerNote,
     courierTier: tier,
@@ -1279,6 +1586,12 @@ async function triggerPaystack() {
     document.getElementById("addrField").value = "";
     document.getElementById("noteField").value = "";
     document.getElementById("sellerNoteField").value = "";
+    if (document.getElementById("deliveryLat")) document.getElementById("deliveryLat").value = "";
+    if (document.getElementById("deliveryLng")) document.getElementById("deliveryLng").value = "";
+    locationAccuracyMeters = null;
+    latestServerQuote = null;
+    latestQuoteError = null;
+    updateLocationStatus("Set your location so Zelo can verify the delivery distance.");
     document.getElementById("giftToggle").checked = false;
     document.getElementById("giftFields").style.display = "none";
     document.getElementById("recipientName").value = "";
@@ -1336,7 +1649,7 @@ async function triggerPaystack() {
           </div>
           <div style="font-size:13px;margin-bottom:8px;">${escapeHtml(itemsSummary)}</div>
           <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:12px;">
-            <div>📍 Zone: <strong>${escapeHtml(zone)}</strong> · 🛵 Courier: <strong>${escapeHtml(order.courierName)}</strong></div>
+            <div>📍 Zone: <strong>${escapeHtml(zone)}</strong>${order.deliveryDistanceKm != null ? ` · 📏 Road distance: <strong>${Number(order.deliveryRoadDistanceKm ?? order.deliveryDistanceKm).toFixed(1)} km</strong>` : ""} · 🛵 Courier: <strong>${escapeHtml(order.courierName)}</strong></div>
             <div style="margin-top:6px;padding:8px;border:1px dashed var(--accent);border-radius:8px;">🔑 <strong>Save your 6-digit delivery code:</strong> <span style="font-size:15px;letter-spacing:2px;">${escapeHtml(order.deliveryCode)}</span> (Give it to the rider only when your order arrives)</div>
             <div style="margin-top:6px;">Items: <strong>₦${Number(order.subtotal).toLocaleString()}</strong> · Delivery: <strong>₦${Number(order.deliveryFee).toLocaleString()}</strong>${order.discountNaira ? ` · Rewards: <strong style="color:var(--emerald);">-₦${Number(order.discountNaira).toLocaleString()}</strong>` : ""} · Platform Fee: <strong>₦${Number(order.platformFee).toLocaleString()}</strong></div>
             <div style="margin-top:4px;font-weight:800;">Total: ₦${Number(order.totalAmount).toLocaleString()}</div>
@@ -1362,6 +1675,8 @@ async function triggerPaystack() {
       body: JSON.stringify({
         vendorId,
         deliveryZone: zone,
+        deliveryLatitude: deliveryLocation.latitude,
+        deliveryLongitude: deliveryLocation.longitude,
         courierTier: tier,
         items: orderItems,
         groupCartToken: groupCartToken || "",
@@ -1375,6 +1690,8 @@ async function triggerPaystack() {
       throw new Error(quoteData.error || `Could not validate your cart (${quoteRes.status})`);
     }
     serverQuote = quoteData;
+    latestServerQuote = { key: currentQuoteKey(), data: quoteData };
+    syncCart({ skipServerQuote: true });
   } catch (err) {
     console.error("Checkout preflight failed:", err);
     showToast(friendlyError(err, "Checkout could not start. You have not been charged."), "error");

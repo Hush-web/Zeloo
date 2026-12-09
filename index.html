@@ -355,6 +355,26 @@
         <button type="button" class="mini-btn" id="saveLandmarkBtn">Save</button>
       </div>
 
+      <label class="form-lbl">Delivery Location *</label>
+      <div style="display:flex;gap:7px;flex-wrap:wrap;">
+        <button type="button" class="mini-btn emerald" id="useLocationBtn">📍 Use My Current Location</button>
+        <button type="button" class="mini-btn" id="clearLocationBtn">Clear location</button>
+      </div>
+      <div class="field-meta"><span id="locationStatus">Set your location so Zelo can verify the delivery distance.</span></div>
+      <details style="margin-top:6px;">
+        <summary style="font-size:12px;font-weight:700;color:var(--muted);cursor:pointer;">Enter coordinates manually</summary>
+        <div class="row-2" style="margin-top:8px;">
+          <div>
+            <label class="form-lbl" for="deliveryLat">Latitude</label>
+            <input type="number" id="deliveryLat" class="field" inputmode="decimal" step="any" min="-90" max="90" placeholder="e.g. 7.6211">
+          </div>
+          <div>
+            <label class="form-lbl" for="deliveryLng">Longitude</label>
+            <input type="number" id="deliveryLng" class="field" inputmode="decimal" step="any" min="-180" max="180" placeholder="e.g. 5.2214">
+          </div>
+        </div>
+      </details>
+
       <label class="form-lbl">Rider Note (Optional)</label>
       <input type="text" id="noteField" class="field" placeholder="e.g. Call when at the main gate">
 
@@ -373,11 +393,13 @@
 
       <div class="summary-box">
         <div class="sum-line"><span>Items Subtotal</span><span>₦<span id="subTotal">0</span></span></div>
+        <div class="sum-line"><span>Delivery distance</span><span id="deliveryDistanceText">—</span></div>
         <div class="sum-line"><span>Delivery Fee</span><span id="delFeeText">₦0</span></div>
         <div class="sum-line discount-line" id="discountRow" style="display:none;"><span>Rewards discount</span><span>-₦<span id="discountText">0</span></span></div>
         <div class="sum-line"><span>Platform Service Fee</span><span id="platFeeText">₦0</span></div>
         <div class="sum-total"><span>Total</span><span>₦<span id="payTotal">0</span></span></div>
       </div>
+      <div id="deliveryQuoteNote" style="font-size:11px;color:var(--muted);margin:-6px 0 12px;"></div>
 
       <button type="button" class="checkout-btn" id="paystackBtn">Pay ₦<span id="btnPayTotal">0</span> Once with Paystack</button>
     </div>
