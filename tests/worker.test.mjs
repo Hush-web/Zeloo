@@ -32,6 +32,8 @@ async function withFetch(impl, fn) {
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
 
+const authHeaders = { Authorization: "Bearer test", "Content-Type": "application/json" };
+
 async function sha256(text) {
   const data = new TextEncoder().encode(text.toLowerCase().trim());
   const hash = await crypto.subtle.digest("SHA-256", data);
@@ -73,6 +75,9 @@ check("create-subaccount requires auth", res.status === 401, `status ${res.statu
 
 res = await call("/api/verify-delivery", { method: "POST", body: "{}" });
 check("verify-delivery requires auth", res.status === 401, `status ${res.status}`);
+
+res = await call("/api/vendor/pickup-location", { method: "POST", body: "{}" });
+check("vendor pickup location requires auth", res.status === 401, `status ${res.status}`);
 
 // Checkout validation
 res = await call("/api/checkout", { method: "POST", body: "{}" });
@@ -269,6 +274,135 @@ await withFetch(
         body.orders?.length === 1 &&
         body.orders?.[0]?.seller_note === "No onions",
       JSON.stringify(body)
+    );
+  }
+);
+
+// Vendor pickup location saves only server-resolved, whitelisted coordinates.
+let pickupPatch = null;
+await withFetch(
+  async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes("/auth/v1/user")) return json({ id: "vendor-1", email: "vendor@example.com" });
+    if (s.includes("/rest/v1/vendors") && (init.method || "GET") === "GET") return json([{ id: "v1" }]);
+    if (s.includes("/rest/v1/vendors") && init.method === "PATCH") {
+      pickupPatch = JSON.parse(init.body);
+      return new Response(null, { status: 204 });
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/vendor/pickup-location", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        address: "Opposite Fajuyi Park",
+        zone: "Ado Ekiti • Fajuyi",
+        maxDeliveryRadiusKm: 20,
+        owner_id: "attacker-controlled"
+      }),
+      env
+    });
+    body = await res.json();
+    const keys = pickupPatch ? Object.keys(pickupPatch).sort() : [];
+    check(
+      "vendor pickup location resolves address and saves whitelisted fields",
+      res.status === 200 &&
+        body.ok === true &&
+        body.latitude === 7.615 &&
+        body.longitude === 5.225 &&
+        body.maxDeliveryRadiusKm === 20 &&
+        body.resolvedFrom === "address" &&
+        pickupPatch?.latitude === 7.615 &&
+        pickupPatch?.pickup_address === "Opposite Fajuyi Park" &&
+        pickupPatch?.zone === "Ado Ekiti • Fajuyi" &&
+        keys.join(",") === "latitude,longitude,max_delivery_radius_km,pickup_address,zone",
+      JSON.stringify({ status: res.status, body, pickupPatch })
+    );
+
+    res = await call("/api/vendor/pickup-location", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ address: "Fajuyi", maxDeliveryRadiusKm: 101 }),
+      env
+    });
+    body = await res.json();
+    check(
+      "vendor pickup location rejects invalid radius",
+      res.status === 400 && /radius/i.test(body.error || ""),
+      JSON.stringify({ status: res.status, body })
+    );
+
+    res = await call("/api/vendor/pickup-location", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ address: "No such place", zone: "Unknown" }),
+      env
+    });
+    body = await res.json();
+    check(
+      "vendor pickup location requires a resolvable address or area",
+      res.status === 400 && /pickup location/i.test(body.error || ""),
+      JSON.stringify({ status: res.status, body })
+    );
+
+    pickupPatch = null;
+    res = await call("/api/vendor/pickup-location", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({
+        address: "My shop gate",
+        zone: "Ado Ekiti • Campus",
+        latitude: 7.650123,
+        longitude: 5.230456,
+        maxDeliveryRadiusKm: 12
+      }),
+      env
+    });
+    body = await res.json();
+    check(
+      "vendor pickup location prefers explicit GPS coordinates",
+      res.status === 200 &&
+        body.resolvedFrom === "gps" &&
+        body.latitude === 7.650123 &&
+        body.longitude === 5.230456 &&
+        pickupPatch?.latitude === 7.650123 &&
+        pickupPatch?.pickup_address === "My shop gate",
+      JSON.stringify({ status: res.status, body, pickupPatch })
+    );
+  }
+);
+
+await withFetch(
+  async (url, init = {}) => {
+    const s = String(url);
+    if (s.includes("/auth/v1/user")) return json({ id: "vendor-1", email: "vendor@example.com" });
+    if (s.includes("/rest/v1/vendors") && (init.method || "GET") === "GET") return json([{ id: "v1" }]);
+    if (s.includes("/rest/v1/vendors") && init.method === "PATCH") {
+      const row = JSON.parse(init.body);
+      if ("pickup_address" in row) {
+        return new Response("column pickup_address does not exist", { status: 400 });
+      }
+      pickupPatch = row;
+      return new Response(null, { status: 204 });
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/vendor/pickup-location", {
+      method: "POST",
+      headers: authHeaders,
+      body: JSON.stringify({ address: "Fajuyi", maxDeliveryRadiusKm: 15 }),
+      env
+    });
+    body = await res.json();
+    check(
+      "vendor pickup location falls back when pickup_address column is missing",
+      res.status === 200 &&
+        body.ok === true &&
+        pickupPatch?.latitude === 7.615 &&
+        !("pickup_address" in pickupPatch),
+      JSON.stringify({ status: res.status, body, pickupPatch })
     );
   }
 );
@@ -923,7 +1057,6 @@ function deliveryStubs({ admin = [], vendorRows = [{ id: "v1" }], patchOk = true
     return json({}, 404);
   };
 }
-const authHeaders = { Authorization: "Bearer test", "Content-Type": "application/json" };
 
 await withFetch(deliveryStubs(), async () => {
   res = await call("/api/verify-delivery", { method: "POST", headers: authHeaders, body: JSON.stringify({ orderId: "order-1", code: "0000" }), env });

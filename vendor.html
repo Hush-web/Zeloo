@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://js.paystack.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.workers.dev; frame-src https://js.paystack.co https://checkout.paystack.com; form-action 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://js.paystack.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.workers.dev https://nominatim.openstreetmap.org; frame-src https://js.paystack.co https://checkout.paystack.com; form-action 'self';">
   <meta name="color-scheme" content="light">
   <title>Zelo Vendor Studio — Onboard & Manage Storefront</title>
   <link rel="stylesheet" href="ui.css" />
@@ -27,20 +27,58 @@
     .logo { font-family: Georgia, serif; font-size: 26px; font-weight: 700; color: var(--navy); text-decoration: none; display: flex; align-items: center; gap: 6px; }
     .logo-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block; margin-top: 5px; }
     .pill-btn { background: var(--surface); border: 1px solid var(--border); padding: 7px 13px; border-radius: 99px; font-size: 12px; font-weight: 700; cursor: pointer; text-decoration: none; color: var(--navy); }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; margin-top: 16px; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 18px; margin-top: 14px; }
     h1, h2 { font-family: Georgia, serif; font-weight: 500; }
-    .lbl { display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin: 12px 0 4px; }
-    .field { width: 100%; border: 1px solid var(--border); background: var(--bg); border-radius: 12px; padding: 11px 13px; font-size: 14px; outline: none; color: var(--navy); }
+    h2 { font-size: 20px; line-height: 1.2; }
+    .section-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+    .section-head .section-icon { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; border-radius: 11px; background: #ECFDF5; font-size: 17px; }
+    .section-copy { flex: 1; min-width: 0; }
+    .section-copy h2 { margin-bottom: 3px; }
+    .lbl { display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin: 12px 0 5px; line-height: 1.25; }
+    .field { width: 100%; min-width: 0; border: 1px solid var(--border); background: var(--bg); border-radius: 12px; padding: 12px 13px; font-size: 14px; outline: none; color: var(--navy); }
     .field:focus { border-color: var(--navy); background: #fff; }
-    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .btn-primary { width: 100%; background: var(--navy); color: #fff; border: none; padding: 14px; border-radius: 14px; font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 14px; }
-    .btn-emerald { width: 100%; background: var(--emerald); color: #fff; border: none; padding: 14px; border-radius: 14px; font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 14px; }
-    .tabs { display: flex; gap: 8px; margin-top: 16px; }
-    .tabs button { flex: 1; padding: 10px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; font-weight: 700; cursor: pointer; }
+    .row-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+    .btn-primary { width: 100%; background: var(--navy); color: #fff; border: none; padding: 15px; border-radius: 14px; font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 14px; min-height: 48px; }
+    .btn-emerald { width: 100%; background: var(--emerald); color: #fff; border: none; padding: 15px; border-radius: 14px; font-size: 14px; font-weight: 800; cursor: pointer; margin-top: 14px; min-height: 48px; }
+    .btn-primary:disabled, .btn-emerald:disabled { opacity: .58; cursor: not-allowed; }
+    .tabs { display: flex; gap: 6px; margin-top: 14px; }
+    .tabs button { flex: 1; min-width: 0; padding: 11px 6px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); font-size: 12px; font-weight: 700; line-height: 1.25; cursor: pointer; }
     .tabs button.active { background: var(--navy); color: #fff; border-color: var(--navy); }
-    .badge { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 800; background: #FEF3C7; color: #92400E; text-transform: uppercase; }
-    .del-btn { background: none; border: none; color: var(--red); font-size: 12px; font-weight: 700; cursor: pointer; }
-    .muted { font-size: 12px; color: var(--muted); line-height: 1.45; }
+    .badge { display: inline-block; padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 800; background: #FEF3C7; color: #92400E; text-transform: uppercase; white-space: nowrap; }
+    .del-btn { background: none; border: none; color: var(--red); font-size: 12px; font-weight: 700; cursor: pointer; min-height: 36px; }
+    .muted { font-size: 12px; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; }
+    .pickup-panel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .pickup-panel .btn-emerald { margin-top: 10px; }
+    .pickup-status { margin-top: 9px; padding: 10px 12px; border-radius: 12px; background: #F0FDF4; border: 1px solid #BBF7D0; color: #166534; font-size: 12px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+    .pickup-status.empty { background: #FFFBEB; border-color: #FDE68A; color: #78350F; }
+    .pickup-summary { margin-top: 4px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+    .coords-details { margin-top: 10px; }
+    .coords-details summary { cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 700; padding: 6px 0; }
+    .coords-details[open] summary { color: var(--navy); }
+    .banner-preview { width: 100%; height: 128px; object-fit: cover; border-radius: 14px; border: 1px solid var(--border); margin-top: 6px; display: block; }
+    .save-status { margin-top: 10px; font-size: 12px; line-height: 1.45; min-height: 18px; overflow-wrap: anywhere; }
+    .save-status.success { color: #047857; }
+    .save-status.warning { color: #92400E; }
+    .save-status.error { color: var(--red); }
+    .stock-toggle { border: 1px solid var(--border); background: var(--bg); color: var(--muted); border-radius: 99px; padding: 8px 11px; font-size: 11px; font-weight: 800; cursor: pointer; min-height: 38px; white-space: nowrap; }
+    .stock-toggle.in-stock { background: #ECFDF5; border-color: #A7F3D0; color: #047857; }
+    .product-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 14px; }
+    .product-copy { flex: 1; min-width: 0; }
+    .product-copy strong { font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+    .product-actions { display: flex; flex: 0 0 auto; flex-direction: column; align-items: flex-end; gap: 2px; }
+    .order-card { overflow-wrap: anywhere; }
+    .order-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 8px; }
+    .order-title { font-size: 13px; font-weight: 800; line-height: 1.45; min-width: 0; overflow-wrap: anywhere; }
+    @media (max-width: 420px) {
+      .container { padding: 0 14px; }
+      .nav { padding-left: 14px; padding-right: 14px; }
+      .card { padding: 15px; }
+      .row-2 { grid-template-columns: minmax(0, 1fr); }
+      .tabs { gap: 5px; }
+      .tabs button { font-size: 11px; padding: 10px 4px; }
+      .logo { font-size: 23px; }
+      .pill-btn { padding: 7px 10px; font-size: 11px; }
+    }
   </style>
 </head>
 <body>
@@ -132,8 +170,13 @@
       <!-- TAB C: STOREFRONT & PAYOUT SETUP -->
       <div id="paneStore" style="display:none;">
         <div class="card">
-          <h2 style="font-size:19px;margin-bottom:4px;">Storefront & Payout Details</h2>
-          <p class="muted">Customers see your storefront on Zelo. Payouts connect via Paystack subaccounts.</p>
+          <div class="section-head">
+            <div class="section-icon">🏪</div>
+            <div class="section-copy">
+              <h2>Storefront & Pickup</h2>
+              <p class="muted">The details buyers see and the pickup point Zelo prices delivery from.</p>
+            </div>
+          </div>
 
           <label class="lbl">Store Name *</label>
           <input type="text" id="sName" class="field" placeholder="e.g. Nice Food Kitchen">
@@ -144,61 +187,74 @@
               <input type="text" id="sHandle" class="field" placeholder="@nice_food">
             </div>
             <div>
-              <label class="lbl">3rd-Party Dispatch Fee (₦)</label>
-              <input type="number" id="sFee" class="field" value="500">
-            </div>
-          </div>
-
-          <div class="row-2">
-            <div>
-              <label class="lbl">Primary Zone</label>
-              <select id="sZone" class="field">
-                <option value="Ado Ekiti • Campus">Ado Ekiti • Campus</option>
-                <option value="Ado Ekiti • GRA">Ado Ekiti • GRA</option>
-                <option value="Ado Ekiti • Basiri">Ado Ekiti • Basiri</option>
-                <option value="Iworoko">Iworoko</option>
-              </select>
-            </div>
-            <div>
               <label class="lbl">Est. Prep + Rider Time</label>
               <input type="text" id="sTime" class="field" value="25-40 min">
             </div>
           </div>
 
-          <div style="border:1px solid var(--border);border-radius:14px;padding:12px;margin-top:10px;">
-            <strong style="font-size:13px;">📍 Pickup Location & Delivery Radius</strong>
-            <p class="muted" style="margin:5px 0 8px;">Zelo calculates delivery fees from your pickup coordinates to the buyer. Without coordinates, your base dispatch fee is used.</p>
-            <button type="button" id="sUseLocationBtn" class="pill-btn">Use my current location</button>
-            <div class="row-2" style="margin-top:8px;">
-              <div>
-                <label class="lbl">Latitude</label>
-                <input type="number" id="sLat" class="field" inputmode="decimal" step="any" min="-90" max="90" placeholder="e.g. 7.6211">
-              </div>
-              <div>
-                <label class="lbl">Longitude</label>
-                <input type="number" id="sLng" class="field" inputmode="decimal" step="any" min="-180" max="180" placeholder="e.g. 5.2214">
-              </div>
+          <div class="row-2">
+            <div>
+              <label class="lbl">Dispatch Fee (₦)</label>
+              <input type="number" id="sFee" class="field" value="500">
             </div>
-            <div class="row-2" style="margin-top:8px;">
-              <div>
-                <label class="lbl">Max Delivery Radius (km)</label>
-                <input type="number" id="sRadius" class="field" inputmode="decimal" min="1" max="100" step="0.5" value="15">
-              </div>
-              <div>
-                <label class="lbl">GPS Pricing</label>
-                <div id="sGpsStatus" class="muted" style="padding:9px 0;">Coordinates not set</div>
-              </div>
+            <div>
+              <label class="lbl">Max Delivery Radius (km)</label>
+              <input type="number" id="sRadius" class="field" inputmode="decimal" min="1" max="100" step="0.5" value="15">
             </div>
           </div>
 
           <label class="lbl">Store Bio</label>
           <input type="text" id="sBio" class="field" placeholder="Freshly prepared meals delivered fast.">
 
-          <label class="lbl">Store Cover Banner Photo</label>
-          <input type="file" id="sBannerFile" accept="image/*" class="field" style="padding:8px;">
+          <label class="lbl">Cover Banner</label>
+          <img id="sBannerPreview" class="banner-preview" alt="Current store cover banner" style="display:none;">
+          <input type="file" id="sBannerFile" accept="image/*" class="field" style="padding:9px;">
 
-          <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;">
-          <strong style="font-size:13px;">🏦 Bank Account for Vendor Payouts</strong>
+          <div class="pickup-panel">
+            <div class="section-head">
+              <div class="section-icon">📍</div>
+              <div class="section-copy">
+                <h2>Pickup Location</h2>
+                <p class="muted">Pin your shop once. We use it to calculate fair delivery fees.</p>
+              </div>
+            </div>
+
+            <button type="button" id="sUseLocationBtn" class="btn-emerald">Detect Shop GPS</button>
+            <div id="sGpsStatus" class="pickup-status empty">No pickup pin yet. Detect your GPS or enter your shop address.</div>
+            <div id="sGpsSummary" class="pickup-summary"></div>
+
+            <label class="lbl">Shop Street / Area / Landmark</label>
+            <input type="text" id="sAddr" class="field" placeholder="e.g. Opposite Fajuyi Park, Ado-Ekiti" autocomplete="street-address" maxlength="220">
+
+            <label class="lbl">Area / Zone</label>
+            <select id="sZone" class="field">
+              <option value="Ado Ekiti • Campus">Campus / Central (Ado-Ekiti)</option>
+            </select>
+
+            <details class="coords-details">
+              <summary>Edit coordinates manually</summary>
+              <div class="row-2" style="margin-top:4px;">
+                <div>
+                  <label class="lbl">Latitude</label>
+                  <input type="number" id="sLat" class="field" inputmode="decimal" step="any" min="-90" max="90" placeholder="e.g. 7.6211">
+                </div>
+                <div>
+                  <label class="lbl">Longitude</label>
+                  <input type="number" id="sLng" class="field" inputmode="decimal" step="any" min="-180" max="180" placeholder="e.g. 5.2214">
+                </div>
+              </div>
+            </details>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-head">
+            <div class="section-icon">🏦</div>
+            <div class="section-copy">
+              <h2>Payout Account</h2>
+              <p class="muted">Settlement is connected through Paystack subaccounts.</p>
+            </div>
+          </div>
 
           <label class="lbl">Settlement Bank</label>
           <select id="sBank" class="field">
@@ -222,9 +278,16 @@
               <input type="text" id="sAcctName" class="field" placeholder="Account Holder Name">
             </div>
           </div>
+        </div>
 
-          <hr style="border:none;border-top:1px solid var(--border);margin:16px 0;">
-          <strong style="font-size:13px;">Store Availability</strong>
+        <div class="card">
+          <div class="section-head">
+            <div class="section-icon">🕒</div>
+            <div class="section-copy">
+              <h2>Store Availability</h2>
+              <p class="muted">Buyers cannot pay while your store is closed.</p>
+            </div>
+          </div>
 
           <label class="lbl">Accepting Orders Now</label>
           <select id="sAccepting" class="field">
@@ -253,10 +316,11 @@
             <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="6" checked> Sat</label>
             <label style="display:flex;align-items:center;gap:4px;"><input type="checkbox" data-day="0" checked> Sun</label>
           </div>
-          <p class="muted" style="margin-top:8px;">Times use Africa/Lagos. Buyers cannot pay while your store is closed.</p>
-
-          <button type="button" id="saveStoreBtn" class="btn-primary">Save Storefront & Payout</button>
+          <p class="muted" style="margin-top:8px;">Times use Africa/Lagos.</p>
         </div>
+
+        <button type="button" id="saveStoreBtn" class="btn-primary">Save Storefront & Payout</button>
+        <div id="storeSaveStatus" class="save-status" role="status" aria-live="polite"></div>
       </div>
     </div>
   </div>

@@ -1805,6 +1805,105 @@ export default {
       }
     }
 
+    // Authenticated vendor pickup location. The portal may save a human
+    // address/landmark and let the Worker resolve it to coordinates so vendors
+    // never need to edit raw latitude or longitude values.
+    if (url.pathname === "/api/vendor/pickup-location" && request.method === "POST") {
+      const auth = await requireAuthUser(request, env);
+      if (!auth.ok) return jsonResponse(request, { error: auth.error }, auth.status);
+      if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+        return jsonResponse(request, { error: "Vendor service misconfigured" }, 500);
+      }
+      if (await tooManyRequests("vendor-location", request, 30, 60)) {
+        return jsonResponse(request, { error: "Too many location updates. Try again shortly." }, 429);
+      }
+
+      try {
+        const body = await request.json();
+        const address = typeof body?.address === "string" ? body.address.trim().slice(0, 220) : "";
+        const zone = typeof body?.zone === "string" ? body.zone.trim().slice(0, 80) : "";
+        const radiusRaw = body?.maxDeliveryRadiusKm ?? body?.max_delivery_radius_km;
+        const radius = radiusRaw === undefined || radiusRaw === null || radiusRaw === ""
+          ? 15
+          : Number(radiusRaw);
+        if (!Number.isFinite(radius) || radius <= 0 || radius > 100) {
+          return jsonResponse(request, { error: "Delivery radius must be between 1 and 100 km" }, 400);
+        }
+
+        const coordinates = resolveDeliveryCoordinates({
+          latitude: body?.latitude ?? body?.deliveryLatitude,
+          longitude: body?.longitude ?? body?.deliveryLongitude,
+          address,
+          area: zone
+        });
+        if (!coordinates.ok) {
+          return jsonResponse(request, { error: coordinates.error }, 400);
+        }
+        if (coordinates.latitude === null || coordinates.longitude === null) {
+          return jsonResponse(request, {
+            error: "Add your shop street, landmark, or area so Zelo can pin your pickup location"
+          }, 400);
+        }
+
+        const vendorRes = await fetch(
+          `${env.SUPABASE_URL}/rest/v1/vendors?owner_id=eq.${encodeURIComponent(auth.user.id)}&select=id&limit=1`,
+          { headers: serviceHeaders(env) }
+        );
+        if (!vendorRes.ok) {
+          console.warn("vendor pickup lookup failed:", vendorRes.status);
+          return jsonResponse(request, { error: "Could not load vendor profile" }, 502);
+        }
+        const vendorRows = await vendorRes.json().catch(() => []);
+        const vendor = Array.isArray(vendorRows) ? vendorRows[0] : null;
+        if (!vendor?.id) {
+          return jsonResponse(request, { error: "Complete your storefront profile first" }, 404);
+        }
+
+        const patch = {
+          latitude: coordinates.latitude,
+          longitude: coordinates.longitude,
+          max_delivery_radius_km: radius
+        };
+        if (address) patch.pickup_address = address;
+        if (zone) patch.zone = zone;
+
+        const savePatch = async (row) => fetch(
+          `${env.SUPABASE_URL}/rest/v1/vendors?id=eq.${encodeURIComponent(vendor.id)}`,
+          {
+            method: "PATCH",
+            headers: { ...serviceHeaders(env), Prefer: "return=minimal" },
+            body: JSON.stringify(row)
+          }
+        );
+
+        let updateRes = await savePatch(patch);
+        if (!updateRes.ok) {
+          const errorText = await updateRes.text().catch(() => "");
+          if (/pickup_address/i.test(errorText) && "pickup_address" in patch) {
+            const retry = { ...patch };
+            delete retry.pickup_address;
+            updateRes = await savePatch(retry);
+          }
+        }
+        if (!updateRes.ok) {
+          console.warn("vendor pickup update failed:", updateRes.status);
+          return jsonResponse(request, { error: "Could not save pickup location" }, 502);
+        }
+
+        return jsonResponse(request, {
+          ok: true,
+          latitude: coordinates.latitude,
+          longitude: coordinates.longitude,
+          maxDeliveryRadiusKm: radius,
+          pickupAddress: address || null,
+          resolvedFrom: coordinates.source
+        });
+      } catch (err) {
+        console.error("vendor pickup location error:", err);
+        return jsonResponse(request, { error: "Could not save pickup location" }, 502);
+      }
+    }
+
     // 1. Verify Paystack Payment Reference (Authenticated)
     if (url.pathname === "/api/verify-payment" && request.method === "POST") {
       const auth = await requireAuthUser(request, env);

@@ -7,6 +7,76 @@ function escapeHtml(v) {
     .replaceAll("'", "&#39;");
 }
 
+function normalizeVendorLocationText(value) {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function vendorZoneByValue(value) {
+  return VENDOR_ZONE_OPTIONS.find(zone => zone.value === value) || null;
+}
+
+function prettyVendorZone(value) {
+  const zone = vendorZoneByValue(value);
+  if (zone) return zone.label;
+  const text = String(value || "").replace(/^Ado Ekiti\s*•\s*/i, "").trim();
+  return text || "Ado-Ekiti";
+}
+
+function findVendorZone(text) {
+  const haystack = ` ${normalizeVendorLocationText(text)} `;
+  if (haystack.trim().length < 2) return null;
+  let best = null;
+  for (const zone of VENDOR_ZONE_OPTIONS) {
+    const aliases = [zone.label, zone.value, ...(zone.aliases || [])];
+    for (const alias of aliases) {
+      const needle = normalizeVendorLocationText(alias);
+      if (!needle || !haystack.includes(` ${needle} `)) continue;
+      const score = needle.length * 10 + needle.split(" ").length * 5;
+      if (!best || score > best.score) best = { ...zone, score };
+    }
+  }
+  return best;
+}
+
+function distanceKmBetween(lat1, lng1, lat2, lng2) {
+  const toRadians = (value) => (value * Math.PI) / 180;
+  const dLat = toRadians(lat2 - lat1);
+  const dLng = toRadians(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371.0088 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function nearestVendorZone(latitude, longitude) {
+  let best = null;
+  for (const zone of VENDOR_ZONE_OPTIONS) {
+    const distance = distanceKmBetween(latitude, longitude, zone.latitude, zone.longitude);
+    if (!best || distance < best.distance) best = { zone, distance };
+  }
+  return best && best.distance <= 15 ? best.zone : null;
+}
+
+function populateVendorZoneOptions(currentValue) {
+  const select = document.getElementById("sZone");
+  if (!select) return;
+  const selected = String(currentValue || "").trim() || "Ado Ekiti • Campus";
+  select.innerHTML = VENDOR_ZONE_OPTIONS.map(zone =>
+    `<option value="${escapeHtml(zone.value)}">${escapeHtml(zone.label)}</option>`
+  ).join("");
+  if (!VENDOR_ZONE_OPTIONS.some(zone => zone.value === selected)) {
+    const option = document.createElement("option");
+    option.value = selected;
+    option.textContent = prettyVendorZone(selected);
+    select.appendChild(option);
+  }
+  select.value = selected;
+}
+
 function parseClockMinutes(value) {
   const match = String(value ?? "").match(/^(\d{1,2}):(\d{2})/);
   if (!match) return null;
@@ -94,6 +164,37 @@ function dispatchStatusOptions(currentStatus) {
     return `<option value="${status}"${status === currentStatus ? " selected" : ""}${disabled ? " disabled" : ""}>${DISPATCH_STATUS_LABELS[status]}</option>`;
   }).join("");
 }
+
+const VENDOR_ZONE_OPTIONS = [
+  { value: "Ado Ekiti • Campus", label: "Campus / Central (Ado-Ekiti)", latitude: 7.6211, longitude: 5.2214, aliases: ["campus", "ado ekiti campus", "central"] },
+  { value: "Ado Ekiti • Ajilosun", label: "Ajilosun", latitude: 7.6011142, longitude: 5.2209636, aliases: ["ajilosun", "ajilosun street"] },
+  { value: "Ado Ekiti • Fajuyi", label: "Fajuyi", latitude: 7.615, longitude: 5.225, aliases: ["fajuyi", "fajuyi park", "fajuyi square"] },
+  { value: "Ado Ekiti • Adebayo", label: "Adebayo", latitude: 7.618, longitude: 5.229, aliases: ["adebayo", "adebayo area"] },
+  { value: "Ado Ekiti • GRA", label: "GRA", latitude: 7.6247553, longitude: 5.2062991, aliases: ["gra", "g r a", "government reserved area"] },
+  { value: "Ado Ekiti • Okesa", label: "Okesa", latitude: 7.625, longitude: 5.224, aliases: ["okesa", "okesha"] },
+  { value: "Ado Ekiti • EKSU Axis", label: "EKSU", latitude: 7.6833, longitude: 5.2333, aliases: ["eksu", "ekiti state university", "eksu campus"] },
+  { value: "Iworoko", label: "Iworoko", latitude: 7.7167, longitude: 5.2333, aliases: ["iworoko", "iworoko ekiti", "satellite hostel", "iworoko road"] },
+  { value: "Ado Ekiti • Poly Road", label: "FedPoly / Poly Road", latitude: 7.5949779, longitude: 5.2965888, aliases: ["fedpoly", "fed poly", "federal polytechnic", "poly road", "polytechnic road"] },
+  { value: "Ado Ekiti • Odo-Ado", label: "Odo-Ado", latitude: 7.607, longitude: 5.22, aliases: ["odo ado", "odoado", "odo-ado"] },
+  { value: "Ado Ekiti • Basiri", label: "Basiri", latitude: 7.616, longitude: 5.235, aliases: ["basiri"] },
+  { value: "Ado Ekiti • Dallimore", label: "Dalimore", latitude: 7.623, longitude: 5.214, aliases: ["dalimore", "dallimore"] },
+  { value: "Ado Ekiti • Similoluwa", label: "Similoluwa", latitude: 7.639, longitude: 5.213, aliases: ["similoluwa", "similoluwa estate"] },
+  { value: "Ado Ekiti • Nova Road", label: "Nova Road", latitude: 7.626, longitude: 5.24, aliases: ["nova", "nova road"] },
+  { value: "Ado Ekiti • Omisanjana", label: "Omisanjana", latitude: 7.6, longitude: 5.25, aliases: ["omisanjana", "omisanjana road"] },
+  { value: "Ado Ekiti • Ureje", label: "Ureje", latitude: 7.605, longitude: 5.218, aliases: ["ureje"] },
+  { value: "Ado Ekiti • Old Garage", label: "Old Garage", latitude: 7.617, longitude: 5.228, aliases: ["old garage", "old park"] },
+  { value: "Ado Ekiti • Ilokun", label: "Ilokun", latitude: 7.65, longitude: 5.23, aliases: ["ilokun"] },
+  { value: "Ado Ekiti • Awedele", label: "Awedele", latitude: 7.618, longitude: 5.245, aliases: ["awedele"] },
+  { value: "Ado Ekiti • Ikere Road", label: "Ikere Road", latitude: 7.58, longitude: 5.24, aliases: ["ikere road", "ikere"] },
+  { value: "Ado Ekiti • Housing Estate", label: "Housing Estate", latitude: 7.632, longitude: 5.228, aliases: ["housing estate", "housing"] },
+  { value: "Ado Ekiti • Oke-Ila", label: "Oke-Ila", latitude: 7.616, longitude: 5.245, aliases: ["oke ila", "oke-ila"] },
+  { value: "Ado Ekiti • ABUAD Axis", label: "ABUAD", latitude: 7.605102, longitude: 5.3066909, aliases: ["abuad", "afe babalola", "afe babalola university"] },
+  { value: "Ado Ekiti • Ajebamidele", label: "Ajebamidele", latitude: 7.61, longitude: 5.235, aliases: ["ajebamidele"] }
+];
+const vendorAddressGeocodeCache = new Map();
+let vendorAddressTimer = null;
+let vendorAddressTouched = false;
+let vendorPickupFromPin = false;
 
 const cfg = window.ZELO_CONFIG || {};
 const db = (cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID"))
@@ -316,12 +417,33 @@ async function checkSession() {
   document.getElementById("sName").value = myVendor.name;
   document.getElementById("sHandle").value = myVendor.handle;
   document.getElementById("sFee").value = myVendor.delivery_fee;
-  document.getElementById("sZone").value = myVendor.zone;
+  populateVendorZoneOptions(myVendor.zone || "Ado Ekiti • Campus");
   document.getElementById("sTime").value = myVendor.prep_time;
   document.getElementById("sBio").value = myVendor.bio;
   document.getElementById("sLat").value = myVendor.latitude ?? "";
   document.getElementById("sLng").value = myVendor.longitude ?? "";
   document.getElementById("sRadius").value = myVendor.max_delivery_radius_km ?? 15;
+  const storedPickupAddress = String(myVendor.pickup_address || "").trim();
+  const storedLatitude = Number(myVendor.latitude);
+  const storedLongitude = Number(myVendor.longitude);
+  const storedZone = Number.isFinite(storedLatitude) && Number.isFinite(storedLongitude)
+    ? nearestVendorZone(storedLatitude, storedLongitude)
+    : vendorZoneByValue(myVendor.zone);
+  document.getElementById("sAddr").value = storedPickupAddress ||
+    `${storedZone?.label || prettyVendorZone(myVendor.zone)}, Ado-Ekiti`;
+  document.getElementById("sZone").value = storedZone?.value || myVendor.zone || "Ado Ekiti • Campus";
+  const bannerPreview = document.getElementById("sBannerPreview");
+  if (bannerPreview) {
+    if (myVendor.banner_url) {
+      bannerPreview.src = myVendor.banner_url;
+      bannerPreview.style.display = "block";
+    } else {
+      bannerPreview.removeAttribute("src");
+      bannerPreview.style.display = "none";
+    }
+  }
+  vendorAddressTouched = false;
+  vendorPickupFromPin = false;
   updateVendorGpsStatus();
   document.getElementById("sAcctNum").value = myVendor.payout_acct_number || "";
   document.getElementById("sAcctName").value = myVendor.payout_acct_name || "";
@@ -408,56 +530,241 @@ function readVendorCoordinates() {
   return { ok: true, latitude, longitude, radius };
 }
 
-function updateVendorGpsStatus() {
+function updateVendorGpsStatus(message = "") {
   const status = document.getElementById("sGpsStatus");
+  const summary = document.getElementById("sGpsSummary");
   if (!status) return;
   const coords = readVendorCoordinates();
   if (!coords.ok) {
+    status.classList.add("empty");
     status.textContent = coords.error;
-  } else if (coords.latitude === null) {
-    status.textContent = "Coordinates not set · base fee fallback";
-  } else {
-    status.textContent = `GPS pricing active · ${coords.radius} km radius`;
+    if (summary) summary.textContent = "";
+    return;
   }
+  if (coords.latitude === null) {
+    status.classList.add("empty");
+    status.textContent = message || "No pickup pin yet. Detect your GPS or enter your shop address.";
+    if (summary) summary.textContent = "Your area is still used as a fallback.";
+    return;
+  }
+  const zone = findVendorZone(document.getElementById("sAddr")?.value || "") ||
+    findVendorZone(document.getElementById("sZone")?.value || "") ||
+    nearestVendorZone(coords.latitude, coords.longitude);
+  const area = zone ? zone.label : prettyVendorZone(document.getElementById("sZone")?.value);
+  status.classList.remove("empty");
+  status.textContent = message || `Pickup pinned · ${area}`;
+  if (summary) {
+    summary.textContent = `${area} · ${coords.radius} km delivery radius`;
+  }
+}
+
+function setVendorPickupCoordinates({ latitude, longitude, zoneValue = "", address = "", prefillAddress = false }) {
+  document.getElementById("sLat").value = Number(latitude).toFixed(6);
+  document.getElementById("sLng").value = Number(longitude).toFixed(6);
+  if (zoneValue) {
+    const select = document.getElementById("sZone");
+    if (select) {
+      if (!Array.from(select.options).some(option => option.value === zoneValue)) {
+        populateVendorZoneOptions(zoneValue);
+      }
+      select.value = zoneValue;
+    }
+  }
+  const addressInput = document.getElementById("sAddr");
+  if (prefillAddress && address && addressInput && !addressInput.value.trim()) {
+    addressInput.value = address;
+  }
+  updateVendorGpsStatus();
+}
+
+async function geocodeVendorAddress(address) {
+  const text = String(address || "").trim();
+  if (!text) return null;
+  const cacheKey = normalizeVendorLocationText(text);
+  if (vendorAddressGeocodeCache.has(cacheKey)) return vendorAddressGeocodeCache.get(cacheKey);
+  const url = new URL("https://nominatim.openstreetmap.org/search");
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("countrycodes", "ng");
+  url.searchParams.set("addressdetails", "1");
+  url.searchParams.set("q", `${text}, Ado-Ekiti, Ekiti State, Nigeria`);
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json", "Accept-Language": "en" }
+  });
+  if (!res.ok) throw new Error("Address search unavailable");
+  const rows = await res.json().catch(() => []);
+  const top = Array.isArray(rows) ? rows[0] : null;
+  const latitude = Number(top?.lat);
+  const longitude = Number(top?.lon);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    vendorAddressGeocodeCache.set(cacheKey, null);
+    return null;
+  }
+  const location = {
+    latitude,
+    longitude,
+    zoneValue: nearestVendorZone(latitude, longitude)?.value || "",
+    label: String(top?.name || text).trim().slice(0, 80)
+  };
+  vendorAddressGeocodeCache.set(cacheKey, location);
+  return location;
+}
+
+async function resolveVendorPickupAddress({ allowNetwork = true } = {}) {
+  const addressInput = document.getElementById("sAddr");
+  const address = addressInput?.value.trim() || "";
+  const zoneValue = document.getElementById("sZone")?.value || "";
+  const addressMatch = findVendorZone(address);
+  if (addressMatch) {
+    setVendorPickupCoordinates({
+      latitude: addressMatch.latitude,
+      longitude: addressMatch.longitude,
+      zoneValue: addressMatch.value,
+      address: `${addressMatch.label}, Ado-Ekiti`,
+      prefillAddress: !address
+    });
+    vendorAddressTouched = false;
+    vendorPickupFromPin = false;
+    return { ok: true, source: "area", zone: addressMatch };
+  }
+
+  if (allowNetwork && address.length >= 3) {
+    try {
+      const resolved = await geocodeVendorAddress(address);
+      if (resolved) {
+        const zone = vendorZoneByValue(resolved.zoneValue) ||
+          vendorZoneByValue(zoneValue) ||
+          nearestVendorZone(resolved.latitude, resolved.longitude);
+        setVendorPickupCoordinates({
+          latitude: resolved.latitude,
+          longitude: resolved.longitude,
+          zoneValue: zone?.value || zoneValue,
+          address: `${address}, Ado-Ekiti`,
+          prefillAddress: false
+        });
+        vendorAddressTouched = false;
+        vendorPickupFromPin = false;
+        updateVendorGpsStatus(`Address pinned · ${zone?.label || "Ado-Ekiti"}`);
+        return { ok: true, source: "address", zone };
+      }
+    } catch (_) {}
+  }
+
+  const zoneFallback = vendorZoneByValue(zoneValue);
+  if (zoneFallback) {
+    setVendorPickupCoordinates({
+      latitude: zoneFallback.latitude,
+      longitude: zoneFallback.longitude,
+      zoneValue: zoneFallback.value
+    });
+    vendorAddressTouched = false;
+    vendorPickupFromPin = false;
+    updateVendorGpsStatus(`Area pinned · ${zoneFallback.label}`);
+    return { ok: true, source: "zone", zone: zoneFallback };
+  }
+  updateVendorGpsStatus();
+  return { ok: false };
+}
+
+function scheduleVendorAddressResolution() {
+  vendorAddressTouched = true;
+  if (vendorPickupFromPin) {
+    updateVendorGpsStatus();
+    return;
+  }
+  if (vendorAddressTimer) clearTimeout(vendorAddressTimer);
+  vendorAddressTimer = setTimeout(() => {
+    vendorAddressTimer = null;
+    resolveVendorPickupAddress({ allowNetwork: true });
+  }, 900);
+}
+
+async function ensureVendorPickupForSave() {
+  const coords = readVendorCoordinates();
+  if (!coords.ok) return coords;
+  if (vendorPickupFromPin && coords.latitude !== null) return coords;
+  if (!vendorAddressTouched && coords.latitude !== null) return coords;
+  const resolved = await resolveVendorPickupAddress({ allowNetwork: true });
+  return resolved.ok ? readVendorCoordinates() : coords;
 }
 
 function useVendorCurrentLocation() {
   if (!navigator.geolocation) {
-    showToast("Location is not available in this browser. Enter coordinates manually.", "warning");
+    showToast("Location is not available in this browser. Enter your shop address or pick an area.", "warning");
     return;
   }
   const btn = document.getElementById("sUseLocationBtn");
   const resetButton = () => {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "Use my current location";
+      btn.textContent = "Detect Shop GPS";
     }
   };
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Locating...";
+    btn.textContent = "Detecting...";
   }
   navigator.geolocation.getCurrentPosition(
     (position) => {
-      document.getElementById("sLat").value = Number(position.coords.latitude).toFixed(6);
-      document.getElementById("sLng").value = Number(position.coords.longitude).toFixed(6);
-      updateVendorGpsStatus();
-      showToast("Pickup location captured.", "success");
+      const latitude = Number(position.coords.latitude);
+      const longitude = Number(position.coords.longitude);
+      const zone = nearestVendorZone(latitude, longitude);
+      setVendorPickupCoordinates({
+        latitude,
+        longitude,
+        zoneValue: zone?.value || document.getElementById("sZone").value,
+        address: zone ? `${zone.label}, Ado-Ekiti` : "Current shop location, Ado-Ekiti",
+        prefillAddress: true
+      });
+      vendorAddressTouched = false;
+      vendorPickupFromPin = true;
+      updateVendorGpsStatus("Pickup location pinned from GPS.");
+      showToast(zone ? `Pickup pinned near ${zone.label}.` : "Pickup location pinned.", "success");
       resetButton();
     },
     () => {
-      showToast("Could not read your location. Enter coordinates manually.", "warning");
+      showToast("Could not detect GPS. Enter your shop address or pick your area.", "warning");
       resetButton();
     },
     { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
   );
 }
 
+function setStoreSaveStatus(message, type = "") {
+  const status = document.getElementById("storeSaveStatus");
+  if (!status) return;
+  status.textContent = message || "";
+  status.className = `save-status${type ? " " + type : ""}`;
+}
+
+async function saveVendorPickupToWorker({ address, zone, latitude, longitude, maxDeliveryRadiusKm }) {
+  const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
+  if (!workerUrl || workerUrl.includes("YOUR_SUBDOMAIN")) return { ok: false, skipped: true };
+  const token = await getFreshAccessToken();
+  if (!token) return { ok: false, skipped: true };
+  try {
+    const res = await fetch(`${workerUrl}/api/vendor/pickup-location`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify({ address, zone, latitude, longitude, maxDeliveryRadiusKm })
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok && data.ok === true, data };
+  } catch (err) {
+    console.warn("Pickup location sync skipped:", err);
+    return { ok: false };
+  }
+}
+
 async function saveStore() {
+  setStoreSaveStatus("");
   const name = document.getElementById("sName").value.trim();
   let handle = document.getElementById("sHandle").value.trim();
   const fee = Number(document.getElementById("sFee").value || 500);
-  const zone = document.getElementById("sZone").value;
+  let zone = document.getElementById("sZone").value;
   const prepTime = document.getElementById("sTime").value.trim() || "25-40 min";
   const bio = document.getElementById("sBio").value.trim();
   const bankSelect = document.getElementById("sBank");
@@ -474,34 +781,52 @@ async function saveStore() {
   const workingDays = Array.from(document.querySelectorAll("#sWorkingDays input[data-day]:checked"))
     .map(input => Number(input.getAttribute("data-day")));
   const bannerFile = document.getElementById("sBannerFile").files[0];
-  const vendorCoords = readVendorCoordinates();
+  let vendorCoords = readVendorCoordinates();
 
   if (!name || !handle) {
+    setStoreSaveStatus("Store Name and @Handle are required.", "warning");
     showToast("Store Name and @Handle are required.", "warning");
     return;
   }
   if (!vendorCoords.ok) {
+    setStoreSaveStatus(vendorCoords.error, "warning");
     showToast(vendorCoords.error, "warning");
     return;
   }
   if (!myVendor && (acctNum.length !== 10 || !acctName)) {
-    showToast("Enter a valid 10-digit bank account number and account name for payouts.", "warning");
+    const message = "Enter a valid 10-digit bank account number and account name for payouts.";
+    setStoreSaveStatus(message, "warning");
+    showToast(message, "warning");
     return;
   }
   if (myVendor && acctNum && acctNum.length !== 10) {
-    showToast("Enter a valid 10-digit bank account number for payouts.", "warning");
+    const message = "Enter a valid 10-digit bank account number for payouts.";
+    setStoreSaveStatus(message, "warning");
+    showToast(message, "warning");
     return;
   }
   if (workingDays.length === 0) {
-    showToast("Select at least one working day. Use the availability switch to close the store temporarily.", "warning");
+    const message = "Select at least one working day, or use availability to close temporarily.";
+    setStoreSaveStatus(message, "warning");
+    showToast(message, "warning");
     return;
   }
   if (!handle.startsWith("@")) handle = "@" + handle;
   const slug = handle.replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
 
+  vendorCoords = await ensureVendorPickupForSave();
+  if (!vendorCoords.ok) {
+    setStoreSaveStatus(vendorCoords.error, "warning");
+    showToast(vendorCoords.error, "warning");
+    return;
+  }
+  zone = document.getElementById("sZone").value;
+  const pickupAddress = document.getElementById("sAddr").value.trim();
+
   const btn = document.getElementById("saveStoreBtn");
   btn.disabled = true;
   btn.textContent = "Saving...";
+  setStoreSaveStatus("Saving your storefront...");
 
   try {
   let bannerUrl = myVendor?.banner_url || "";
@@ -555,6 +880,7 @@ async function saveStore() {
     latitude: vendorCoords.latitude,
     longitude: vendorCoords.longitude,
     max_delivery_radius_km: vendorCoords.radius ?? 15,
+    pickup_address: pickupAddress || null,
     banner_url: bannerUrl,
     payout_bank: bankLabel,
     payout_acct_number: effectiveAcctNum,
@@ -575,6 +901,7 @@ async function saveStore() {
   let availabilitySkipped = false;
   let payoutNumberSkipped = false;
   let gpsSkipped = false;
+  let pickupAddressSkipped = false;
   let saveRow = { ...payload };
 
   while (error) {
@@ -595,6 +922,11 @@ async function saveStore() {
       availabilitySkipped = true;
       changed = true;
     }
+    if (/pickup_address/i.test(message) && "pickup_address" in retry) {
+      delete retry.pickup_address;
+      pickupAddressSkipped = true;
+      changed = true;
+    }
     if (/latitude|longitude|max_delivery_radius_km/i.test(message)) {
       delete retry.latitude;
       delete retry.longitude;
@@ -609,10 +941,22 @@ async function saveStore() {
   }
 
   if (error) {
-    showToast(friendlyError(error, "Could not save your storefront. Please try again."), "error");
+    const message = friendlyError(error, "Could not save your storefront. Please try again.");
+    setStoreSaveStatus(message, "error");
+    showToast(message, "error");
     return;
   }
   document.getElementById("sAcctNum").value = "";
+
+  if (!gpsSkipped && Number.isFinite(vendorCoords.latitude) && Number.isFinite(vendorCoords.longitude)) {
+    saveVendorPickupToWorker({
+      address: pickupAddress,
+      zone,
+      latitude: vendorCoords.latitude,
+      longitude: vendorCoords.longitude,
+      maxDeliveryRadiusKm: vendorCoords.radius ?? 15
+    }).catch(() => {});
+  }
 
   const saveWarnings = [];
   if (payoutNumberSkipped) {
@@ -621,38 +965,70 @@ async function saveStore() {
   if (availabilitySkipped) {
     saveWarnings.push("your availability settings were not saved");
   }
+  if (pickupAddressSkipped) {
+    saveWarnings.push("your pickup address text was not stored");
+  }
   if (gpsSkipped) {
     saveWarnings.push("your GPS pickup location was not saved");
   }
 
+  let saveMessage = "Storefront saved.";
+  let saveType = "success";
   if (saveWarnings.length) {
-    showToast("Storefront saved, but " + saveWarnings.join(" and ") + ". Please contact Zelo support to finish setup.", "warning", 7000);
+    saveMessage = "Storefront saved, but " + saveWarnings.join(" and ") + ". Please contact Zelo support to finish setup.";
+    saveType = "warning";
+    showToast(saveMessage, "warning", 7000);
   } else if (!myVendor) {
-    showToast("Storefront submitted for Zelo review. It will appear to buyers after an admin approves it and your payout account is confirmed.", "success", 7000);
+    saveMessage = "Storefront submitted for Zelo review. It will appear to buyers after approval.";
+    showToast(saveMessage, "success", 7000);
   } else {
-    showToast("Storefront saved.", "success");
+    showToast(saveMessage, "success");
   }
+  await checkSession();
+  showTab("store");
+  setStoreSaveStatus(saveMessage, saveType);
   } catch (err) {
-    showToast(friendlyError(err, "Could not save your storefront. Please try again."), "error");
+    const message = friendlyError(err, "Could not save your storefront. Please try again.");
+    setStoreSaveStatus(message, "error");
+    showToast(message, "error");
     return;
   } finally {
     btn.disabled = false;
     btn.textContent = "Save Storefront & Payout";
   }
-  await checkSession();
-  showTab("menu");
 }
 
 function renderMyProducts() {
-  document.getElementById("myProductsList").innerHTML = myProducts.map(p => `
-    <div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;">
-      <div>
-        <strong style="font-size:14px;">${escapeHtml(p.name)}</strong>
+  document.getElementById("myProductsList").innerHTML = myProducts.map(p => {
+    const inStock = p.in_stock !== false;
+    return `
+    <div class="card product-row">
+      <div class="product-copy">
+        <strong>${escapeHtml(p.name)}</strong>
         <div class="muted">₦${Number(p.price).toLocaleString()} • ${escapeHtml(p.category)}</div>
       </div>
-      <button class="del-btn" data-action="delete-product" data-product-id="${escapeHtml(p.id)}">Delete</button>
+      <div class="product-actions">
+        <button class="stock-toggle${inStock ? " in-stock" : ""}" data-action="toggle-stock" data-product-id="${escapeHtml(p.id)}" aria-pressed="${inStock}">
+          ${inStock ? "In stock" : "Sold out"}
+        </button>
+        <button class="del-btn" data-action="delete-product" data-product-id="${escapeHtml(p.id)}">Delete</button>
+      </div>
     </div>
-  `).join("");
+  `;
+  }).join("");
+}
+
+async function toggleProductStock(productId) {
+  const product = myProducts.find(item => String(item.id) === String(productId));
+  if (!product) return;
+  const nextInStock = product.in_stock === false;
+  const { error } = await db.from("products").update({ in_stock: nextInStock }).eq("id", product.id);
+  if (error) {
+    showToast(friendlyError(error, "Could not update stock. Please try again."), "error");
+    return;
+  }
+  await loadMyProducts();
+  showToast(nextInStock ? "Marked as in stock." : "Marked as sold out.", "success");
 }
 
 async function loadMyProducts() {
@@ -802,9 +1178,9 @@ function renderMyOrders() {
            <div>📍 <strong>${escapeHtml(o.delivery_zone)}:</strong> ${escapeHtml(o.delivery_address)}</div>
            ${o.delivery_note ? `<div>📝 Note: ${escapeHtml(o.delivery_note)}</div>` : ""}`;
       return `
-    <div class="card">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <strong>${escapeHtml(o.order_code)} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Fee Collected: ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Zelo owes Rider)</strong>
+    <div class="card order-card">
+      <div class="order-top">
+          <div class="order-title">${escapeHtml(o.order_code)} • Items ₦${Number(o.subtotal ?? o.total_amount ?? 0).toLocaleString()} · Rider Fee Collected: ₦${Number(o.delivery_fee ?? 0).toLocaleString()} (Zelo owes Rider)</div>
           <span class="badge">${escapeHtml((o.dispatch_status || "paid").replaceAll("_", " "))}</span>
       </div>
       <div style="font-size:12px;margin-bottom:6px;">
@@ -1030,6 +1406,11 @@ document.getElementById("paneOrders").addEventListener("change", (event) => {
 });
 
 document.getElementById("myProductsList").addEventListener("click", (event) => {
+  const stockBtn = event.target.closest('[data-action="toggle-stock"]');
+  if (stockBtn) {
+    toggleProductStock(stockBtn.getAttribute("data-product-id"));
+    return;
+  }
   const btn = event.target.closest('[data-action="delete-product"]');
   if (btn) deleteProduct(btn.getAttribute("data-product-id"));
 });
@@ -1044,9 +1425,28 @@ document.getElementById("tStore").addEventListener("click", () => showTab("store
 document.getElementById("saveProdBtn").addEventListener("click", addProduct);
 document.getElementById("saveStoreBtn").addEventListener("click", saveStore);
 document.getElementById("sUseLocationBtn").addEventListener("click", useVendorCurrentLocation);
-["sLat", "sLng", "sRadius"].forEach(id => {
-  document.getElementById(id).addEventListener("input", updateVendorGpsStatus);
+document.getElementById("sAddr").addEventListener("input", scheduleVendorAddressResolution);
+document.getElementById("sZone").addEventListener("change", () => {
+  vendorAddressTouched = true;
+  resolveVendorPickupAddress({ allowNetwork: false });
 });
+["sLat", "sLng"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => {
+    vendorAddressTouched = false;
+    vendorPickupFromPin = true;
+    updateVendorGpsStatus();
+  });
+});
+document.getElementById("sRadius").addEventListener("input", updateVendorGpsStatus);
+document.getElementById("sBannerFile").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  const preview = document.getElementById("sBannerPreview");
+  if (!file || !preview) return;
+  preview.src = URL.createObjectURL(file);
+  preview.style.display = "block";
+});
+
+populateVendorZoneOptions("Ado Ekiti • Campus");
 
 if (db) {
   db.auth.onAuthStateChange((event, session) => {
