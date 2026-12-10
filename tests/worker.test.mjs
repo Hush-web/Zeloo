@@ -162,6 +162,62 @@ await withFetch(
   }
 );
 
+// Public vendor cards can include buyer-distance estimates without exposing GPS.
+const estimateVendor = {
+  id: "v1",
+  name: "Store",
+  slug: "store",
+  is_active: true,
+  delivery_fee: 500,
+  latitude: 7.6211,
+  longitude: 5.2214,
+  max_delivery_radius_km: 15
+};
+await withFetch(
+  async (url) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) return json([estimateVendor]);
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/vendors?buyerLat=7.6391&buyerLng=5.2214", { env });
+    body = await res.json();
+    check(
+      "public vendors estimate distance fee from buyer location",
+      res.status === 200 &&
+        body[0]?.estimatedDeliveryFee === 750 &&
+        body[0]?.estimatedDeliveryAvailable === true &&
+        body[0]?.deliveryEstimateSource === "gps",
+      JSON.stringify(body)
+    );
+    check(
+      "public vendors never expose exact vendor coordinates",
+      body[0]?.latitude === undefined &&
+        body[0]?.longitude === undefined &&
+        body[0]?.max_delivery_radius_km === undefined,
+      JSON.stringify(body)
+    );
+
+    res = await call("/api/vendors?buyerLat=7.8211&buyerLng=5.2214", { env });
+    body = await res.json();
+    check(
+      "public vendors mark far buyers unavailable",
+      res.status === 200 &&
+        body[0]?.estimatedDeliveryAvailable === false &&
+        body[0]?.estimatedDeliveryFee === null,
+      JSON.stringify(body)
+    );
+
+    res = await call("/api/vendors", { env });
+    body = await res.json();
+    check(
+      "public vendors omit coordinates without buyer location",
+      res.status === 200 && body[0]?.latitude === undefined && body[0]?.longitude === undefined,
+      JSON.stringify(body)
+    );
+  }
+);
+
 // Authorized snapshots use the service role and normalize payout defaults.
 await withFetch(
   async (url) => {
@@ -529,6 +585,42 @@ await withFetch(
         gpsPendingInsert?.payload?.deliveryFeeBreakdown?.source === "gps" &&
         gpsPendingInsert?.amount_naira === 1950,
       JSON.stringify({ body, gpsPendingInsert })
+    );
+  }
+);
+
+// Address fallback lets checkout start when GPS permission is denied.
+let addressPendingInsert = null;
+await withFetch(
+  async (url, opts = {}) => {
+    const s = String(url);
+    if (s.includes("/rest/v1/vendors")) {
+      return json([{ ...vendor, latitude: 7.6211, longitude: 5.2214, max_delivery_radius_km: 15 }]);
+    }
+    if (s.includes("/rest/v1/products")) return json([product]);
+    if (s.includes("/rest/v1/orders?select=id&dispatch_status=eq.delivered")) return json([]);
+    if (s.includes("/rest/v1/zelo_delivery_credits")) return json([]);
+    if (s.includes("/rest/v1/zelo_pending_checkouts") && opts.method === "POST") {
+      addressPendingInsert = JSON.parse(opts.body);
+      return new Response(null, { status: 201 });
+    }
+    return json({}, 404);
+  },
+  async () => {
+    res = await call("/api/checkout/init", {
+      method: "POST",
+      body: JSON.stringify({ ...basePayload, deliveryZone: "Ado Ekiti • Campus", deliveryAddress: "Hostel A" }),
+      env
+    });
+    body = await res.json();
+    check(
+      "checkout init resolves a known address without GPS",
+      res.status === 200 &&
+        body.ok === true &&
+        body.deliveryFee === 650 &&
+        body.deliveryDistanceKm === 0 &&
+        addressPendingInsert?.amount_naira === 1950,
+      JSON.stringify({ body, addressPendingInsert })
     );
   }
 );
@@ -1062,7 +1154,25 @@ await withFetch(
     });
     body = await res.json();
     check(
-      "GPS quote requires buyer coordinates",
+      "GPS quote resolves a known delivery address without GPS",
+      res.status === 200 &&
+        body.deliveryFee === 650 &&
+        body.deliveryPricingSource === "gps",
+      `status ${res.status} ${JSON.stringify(body)}`
+    );
+
+    res = await call("/api/quote", {
+      method: "POST",
+      body: JSON.stringify({
+        ...quoteBody,
+        deliveryZone: "Unknown Area",
+        deliveryAddress: "Somewhere not in Ado Ekiti"
+      }),
+      env: quoteEnv
+    });
+    body = await res.json();
+    check(
+      "GPS quote requires resolvable location without GPS",
       res.status === 400 && /location/i.test(body.error || ""),
       `status ${res.status} ${JSON.stringify(body)}`
     );

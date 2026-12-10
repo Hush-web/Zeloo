@@ -5,9 +5,6 @@ const db = (cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR_PROJECT_ID"))
     })
   : null;
 
-const zones = ["Ado Ekiti • Campus", "Ado Ekiti • Okesa", "Ado Ekiti • Fajuyi", "Ado Ekiti • Ajilosun", "Ado Ekiti • Old Garage", "Ado Ekiti • Odo-Ado", "Ado Ekiti • Adebayo", "Ado Ekiti • Basiri", "Ado Ekiti • GRA", "Ado Ekiti • Housing Estate", "Ado Ekiti • Oke-Ila", "Ado Ekiti • Dallimore", "Ado Ekiti • Nova Road", "Ado Ekiti • Ajebamidele", "Ado Ekiti • Ureje", "Ado Ekiti • Poly Road", "Ado Ekiti • Omisanjana", "Ado Ekiti • Ilokun", "Iworoko", "Ado Ekiti • EKSU Axis", "Ado Ekiti • Awedele", "Ado Ekiti • Ikere Road", "Ado Ekiti • ABUAD Axis"];
-let zoneIdx = 0;
-
 const cats = [
   { id: "All", label: "All Items" },
   { id: "Food", label: "🍔 Food" },
@@ -26,8 +23,37 @@ const LS_LANDMARKS = "zelo_landmarks";
 const LS_GROUP_NAME = "zelo_group_name";
 const LS_GROUP_NOTE = "zelo_group_note";
 const LS_REF = "zelo_ref";
+const LS_DELIVERY_LOCATION = "zelo_delivery_location";
+const LS_AUTO_LOCATION = "zelo_auto_location_attempted";
 const LOYALTY_INTERVAL = 5;
 const LOYALTY_REWARD = 400;
+const ADO_EKITI_CENTER = { latitude: 7.6211, longitude: 5.2214 };
+const ADO_EKITI_LOCATIONS = [
+  { key: "ajilosun", label: "Ajilosun", area: "Ajilosun", address: "Ajilosun, Ado-Ekiti", latitude: 7.6011142, longitude: 5.2209636, aliases: ["ajilosun", "ajilosun street"] },
+  { key: "fajuyi", label: "Fajuyi Park", area: "Fajuyi", address: "Fajuyi Park, Ado-Ekiti", latitude: 7.615, longitude: 5.225, aliases: ["fajuyi", "fajuyi park", "fajuyi square"] },
+  { key: "adebayo", label: "Adebayo", area: "Adebayo", address: "Adebayo, Ado-Ekiti", latitude: 7.618, longitude: 5.229, aliases: ["adebayo", "adebayo area"] },
+  { key: "gra", label: "GRA", area: "GRA", address: "GRA, Ado-Ekiti", latitude: 7.6247553, longitude: 5.2062991, aliases: ["gra", "g r a", "government reserved area"] },
+  { key: "okesa", label: "Okesa", area: "Okesa", address: "Okesa, Ado-Ekiti", latitude: 7.625, longitude: 5.224, aliases: ["okesa", "okesha"] },
+  { key: "eksu", label: "EKSU", area: "EKSU", address: "EKSU, Ado-Ekiti", latitude: 7.6833, longitude: 5.2333, aliases: ["eksu", "ekiti state university", "eksu campus"] },
+  { key: "iworoko", label: "Iworoko", area: "Iworoko", address: "Iworoko-Ekiti", latitude: 7.7167, longitude: 5.2333, aliases: ["iworoko", "iworoko ekiti", "satellite hostel", "iworoko road"] },
+  { key: "fedpoly", label: "FedPoly", area: "FedPoly", address: "Federal Polytechnic, Ado-Ekiti", latitude: 7.5949779, longitude: 5.2965888, aliases: ["fedpoly", "fed poly", "federal polytechnic", "poly road", "polytechnic road"] },
+  { key: "odo-ado", label: "Odo-Ado", area: "Odo-Ado", address: "Odo-Ado, Ado-Ekiti", latitude: 7.607, longitude: 5.22, aliases: ["odo ado", "odoado", "odo-ado"] },
+  { key: "basiri", label: "Basiri", area: "Basiri", address: "Basiri, Ado-Ekiti", latitude: 7.616, longitude: 5.235, aliases: ["basiri"] },
+  { key: "dalimore", label: "Dalimore", area: "Dalimore", address: "Dalimore, Ado-Ekiti", latitude: 7.623, longitude: 5.214, aliases: ["dalimore", "dallimore"] },
+  { key: "similoluwa", label: "Similoluwa", area: "Similoluwa", address: "Similoluwa, Ado-Ekiti", latitude: 7.639, longitude: 5.213, aliases: ["similoluwa", "similoluwa estate"] },
+  { key: "nova-road", label: "Nova Road", area: "Nova Road", address: "Nova Road, Ado-Ekiti", latitude: 7.626, longitude: 5.24, aliases: ["nova", "nova road"] },
+  { key: "omisanjana", label: "Omisanjana", area: "Omisanjana", address: "Omisanjana, Ado-Ekiti", latitude: 7.6, longitude: 5.25, aliases: ["omisanjana", "omisanjana road"] },
+  { key: "ureje", label: "Ureje", area: "Ureje", address: "Ureje, Ado-Ekiti", latitude: 7.605, longitude: 5.218, aliases: ["ureje"] },
+  { key: "old-garage", label: "Old Garage", area: "Old Garage", address: "Old Garage, Ado-Ekiti", latitude: 7.617, longitude: 5.228, aliases: ["old garage", "old park"] },
+  { key: "ilokun", label: "Ilokun", area: "Ilokun", address: "Ilokun, Ado-Ekiti", latitude: 7.65, longitude: 5.23, aliases: ["ilokun"] },
+  { key: "awedele", label: "Awedele", area: "Awedele", address: "Awedele, Ado-Ekiti", latitude: 7.618, longitude: 5.245, aliases: ["awedele"] },
+  { key: "ikere-road", label: "Ikere Road", area: "Ikere Road", address: "Ikere Road, Ado-Ekiti", latitude: 7.58, longitude: 5.24, aliases: ["ikere road", "ikere"] },
+  { key: "housing-estate", label: "Housing Estate", area: "Housing Estate", address: "Housing Estate, Ado-Ekiti", latitude: 7.632, longitude: 5.228, aliases: ["housing estate", "housing"] },
+  { key: "oke-ila", label: "Oke-Ila", area: "Oke-Ila", address: "Oke-Ila, Ado-Ekiti", latitude: 7.616, longitude: 5.245, aliases: ["oke ila", "oke-ila"] },
+  { key: "abuad", label: "ABUAD", area: "ABUAD", address: "Afe Babalola University, Ado-Ekiti", latitude: 7.605102, longitude: 5.3066909, aliases: ["abuad", "afe babalola", "afe babalola university"] },
+  { key: "ajebamidele", label: "Ajebamidele", area: "Ajebamidele", address: "Ajebamidele, Ado-Ekiti", latitude: 7.61, longitude: 5.235, aliases: ["ajebamidele"] },
+  { key: "campus", label: "Ado-Ekiti Central", area: "Ado-Ekiti Central", address: "Ado-Ekiti, Ekiti State", latitude: 7.6211, longitude: 5.2214, aliases: ["campus", "ado ekiti campus", "ado-ekiti campus"] }
+];
 
 function readJson(key, fallback) {
   try {
@@ -71,101 +97,415 @@ let locationAccuracyMeters = null;
 let latestServerQuote = null;
 let latestQuoteError = null;
 let quoteTimer = null;
+let activeDeliveryLocation = normalizeDeliveryLocation(readJson(LS_DELIVERY_LOCATION, null));
+let locationSearchResults = [];
+let addressGeocodeCache = new Map();
+
+function normalizeLocationText(value) {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function normalizeDeliveryLocation(location) {
+  if (!location || typeof location !== "object") return null;
+  const rawLat = location.latitude ?? location.lat;
+  const rawLng = location.longitude ?? location.lng;
+  if (rawLat === null || rawLat === undefined || rawLng === null || rawLng === undefined) return null;
+  const latitude = Number(rawLat);
+  const longitude = Number(rawLng);
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) return null;
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) return null;
+  const area = String(location.area || location.label || "Ado-Ekiti").trim().slice(0, 60);
+  return {
+    label: String(location.label || area).trim().slice(0, 80),
+    address: String(location.address || `${area}, Ado-Ekiti`).trim().slice(0, 220),
+    area,
+    latitude,
+    longitude,
+    source: ["gps", "address", "landmark"].includes(location.source) ? location.source : "address",
+    updatedAt: Number(location.updatedAt) || Date.now()
+  };
+}
 
 function getDeliveryCoordinates() {
-  const latEl = document.getElementById("deliveryLat");
-  const lngEl = document.getElementById("deliveryLng");
-  const latRaw = latEl ? latEl.value.trim() : "";
-  const lngRaw = lngEl ? lngEl.value.trim() : "";
-  if (!latRaw && !lngRaw) {
-    return { ok: true, latitude: null, longitude: null, missing: true };
+  if (!activeDeliveryLocation) {
+    return { ok: true, latitude: null, longitude: null, missing: true, label: "", address: "" };
   }
-  if (!latRaw || !lngRaw) {
-    return { ok: false, error: "Enter both latitude and longitude." };
-  }
-  const latitude = Number(latRaw);
-  const longitude = Number(lngRaw);
-  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
-    return { ok: false, error: "Latitude must be between -90 and 90." };
-  }
-  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
-    return { ok: false, error: "Longitude must be between -180 and 180." };
-  }
-  return { ok: true, latitude, longitude, missing: false };
+  return {
+    ok: true,
+    latitude: activeDeliveryLocation.latitude,
+    longitude: activeDeliveryLocation.longitude,
+    missing: false,
+    label: activeDeliveryLocation.label,
+    address: activeDeliveryLocation.address,
+    area: activeDeliveryLocation.area,
+    source: activeDeliveryLocation.source
+  };
 }
 
-function updateLocationStatus(message) {
-  const status = document.getElementById("locationStatus");
-  if (status) status.textContent = message;
+function getDeliveryZoneLabel() {
+  return activeDeliveryLocation?.area || "Ado-Ekiti";
 }
 
-function setDeliveryCoordinateInputs(latitude, longitude) {
-  const latEl = document.getElementById("deliveryLat");
-  const lngEl = document.getElementById("deliveryLng");
-  if (latEl) latEl.value = Number(latitude).toFixed(6);
-  if (lngEl) lngEl.value = Number(longitude).toFixed(6);
-  latestServerQuote = null;
-  latestQuoteError = null;
-  syncCart({ skipServerQuote: true });
-  scheduleServerQuote(0);
+function updateLocationPill() {
+  const text = document.getElementById("locationPillText");
+  const button = document.getElementById("locationPillBtn");
+  if (text) text.textContent = activeDeliveryLocation?.label || "Set delivery location";
+  if (button) {
+    button.title = activeDeliveryLocation
+      ? `${activeDeliveryLocation.label} · ${activeDeliveryLocation.address}`
+      : "Choose where you want your order delivered";
+  }
 }
 
-function useCurrentLocation() {
-  if (!navigator.geolocation) {
-    updateLocationStatus("This browser does not support location. Enter coordinates manually.");
-    showToast("Location is not available in this browser.", "warning");
+function updateCheckoutLocationCard() {
+  const label = document.getElementById("checkoutLocationLabel");
+  const sub = document.getElementById("checkoutLocationSub");
+  if (!label || !sub) return;
+  if (!activeDeliveryLocation) {
+    label.textContent = "Choose delivery location";
+    sub.textContent = "Tap Change to pick a landmark or use GPS.";
     return;
   }
-  updateLocationStatus("Getting your current location...");
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      const { latitude, longitude, accuracy } = position.coords;
-      locationAccuracyMeters = Number(accuracy) || null;
-      setDeliveryCoordinateInputs(latitude, longitude);
-      const accuracyText = locationAccuracyMeters
-        ? ` (+/- ${Math.round(locationAccuracyMeters)}m)`
-        : "";
-      updateLocationStatus(`Location captured${accuracyText}. You can adjust the coordinates below.`);
-      showToast("Location captured for delivery pricing.", "success");
-    },
-    (error) => {
-      const message = error?.code === 1
-        ? "Location permission was blocked. Enter coordinates manually or allow access."
-        : "Could not read your location. Enter coordinates manually or try again.";
-      updateLocationStatus(message);
-      showToast(message, "warning");
-    },
-    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+  label.textContent = activeDeliveryLocation.label;
+  sub.textContent = activeDeliveryLocation.address || "Delivery location set";
+}
+
+function addressMatchesActiveLocation(address) {
+  if (!activeDeliveryLocation) return false;
+  const input = normalizeLocationText(address);
+  if (!input) return true;
+  const savedAddress = normalizeLocationText(activeDeliveryLocation.address);
+  const savedLabel = normalizeLocationText(activeDeliveryLocation.label);
+  if (!savedAddress && !savedLabel) return false;
+  return (
+    (savedAddress && (input === savedAddress || input.startsWith(savedAddress) || savedAddress.startsWith(input))) ||
+    (savedLabel && (input === savedLabel || input.startsWith(savedLabel)))
   );
 }
 
-function clearDeliveryLocation() {
-  const latEl = document.getElementById("deliveryLat");
-  const lngEl = document.getElementById("deliveryLng");
-  if (latEl) latEl.value = "";
-  if (lngEl) lngEl.value = "";
-  locationAccuracyMeters = null;
+function detachActiveDeliveryLocation() {
+  if (!activeDeliveryLocation) return;
+  activeDeliveryLocation = null;
   latestServerQuote = null;
   latestQuoteError = null;
-  updateLocationStatus("Set your location so Zelo can verify the delivery distance.");
-  syncCart({ skipServerQuote: true });
+  updateLocationPill();
+  updateCheckoutLocationCard();
+  refreshVendorDeliveryEstimates();
 }
 
-function onManualCoordinatesChanged() {
-  locationAccuracyMeters = null;
-  const coords = getDeliveryCoordinates();
+function setActiveDeliveryLocation(location, { refresh = true, prefillAddress = true } = {}) {
+  const normalized = normalizeDeliveryLocation(location);
+  if (!normalized) return null;
+  activeDeliveryLocation = normalized;
+  writeJson(LS_DELIVERY_LOCATION, normalized);
+  updateLocationPill();
+  updateCheckoutLocationCard();
+  const addressInput = document.getElementById("addrField");
+  if (prefillAddress && addressInput && normalized.address) addressInput.value = normalized.address;
   latestServerQuote = null;
   latestQuoteError = null;
-  if (!coords.ok) {
-    updateLocationStatus(coords.error);
-    syncCart({ skipServerQuote: true });
+  syncCart({ skipServerQuote: true });
+  if (refresh) {
+    scheduleServerQuote(0);
+    refreshVendorDeliveryEstimates();
+  }
+  return normalized;
+}
+
+function findAdoEkitiLocation(text) {
+  const haystack = ` ${normalizeLocationText(text)} `;
+  if (haystack.trim().length < 2) return null;
+  let best = null;
+  for (const location of ADO_EKITI_LOCATIONS) {
+    const aliases = [location.label, location.area, location.address, location.key, ...(location.aliases || [])];
+    for (const alias of aliases) {
+      const needle = normalizeLocationText(alias);
+      if (!needle) continue;
+      const index = haystack.indexOf(` ${needle} `);
+      if (index === -1) continue;
+      const score = needle.length * 10 + needle.split(" ").length * 5;
+      if (!best || score > best.score) best = { ...location, score };
+    }
+  }
+  return best;
+}
+
+function distanceKmBetween(lat1, lng1, lat2, lng2) {
+  const toRadians = (value) => (value * Math.PI) / 180;
+  const dLat = toRadians(lat2 - lat1);
+  const dLng = toRadians(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRadians(lat1)) * Math.cos(toRadians(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371.0088 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function nearestAdoEkitiArea(latitude, longitude) {
+  let best = null;
+  for (const location of ADO_EKITI_LOCATIONS) {
+    const distance = distanceKmBetween(latitude, longitude, location.latitude, location.longitude);
+    if (!best || distance < best.distance) best = { location, distance };
+  }
+  return best && best.distance <= 12 ? best.location : null;
+}
+
+function locationFromMatch(match, address, source = "address") {
+  const area = match.area || match.label || "Ado-Ekiti";
+  return {
+    label: match.label || area,
+    area,
+    address: address || match.address || `${area}, Ado-Ekiti`,
+    latitude: Number(match.latitude),
+    longitude: Number(match.longitude),
+    source
+  };
+}
+
+function getCurrentPositionWithTimeout(timeoutMs) {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) {
+      const error = new Error("Location is not available in this browser.");
+      error.code = 0;
+      reject(error);
+      return;
+    }
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      const error = new Error("Location request timed out.");
+      error.code = 3;
+      reject(error);
+    }, timeoutMs);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(position);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      },
+      { enableHighAccuracy: true, timeout: timeoutMs, maximumAge: 60000 }
+    );
+  });
+}
+
+async function captureCurrentLocation({ interactive = false } = {}) {
+  const button = document.getElementById("useLocationBtn");
+  if (interactive && button) {
+    button.disabled = true;
+    button.textContent = "Locating...";
+  }
+  try {
+    const position = await getCurrentPositionWithTimeout(interactive ? 12000 : 6000);
+    const latitude = Number(position.coords.latitude);
+    const longitude = Number(position.coords.longitude);
+    const nearest = nearestAdoEkitiArea(latitude, longitude);
+    const area = nearest?.area || "Ado-Ekiti";
+    locationAccuracyMeters = Number(position.coords.accuracy) || null;
+    setActiveDeliveryLocation({
+      label: nearest ? `Current location (${area})` : "Current location (Ado-Ekiti)",
+      area,
+      address: `${area}, Ado-Ekiti`,
+      latitude,
+      longitude,
+      source: "gps"
+    });
+    if (interactive) {
+      closeLocationSheet();
+      showToast("Location captured. Add your street or room details so the rider can find you.", "success");
+    }
+  } catch (error) {
+    if (interactive) {
+      showToast("We couldn't read your location. Search your street or pick a saved landmark.", "warning");
+    }
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "📍 Use my current location";
+    }
+  }
+}
+
+function maybeAutoCaptureLocation() {
+  if (activeDeliveryLocation) return;
+  try {
+    if (sessionStorage.getItem(LS_AUTO_LOCATION)) return;
+    sessionStorage.setItem(LS_AUTO_LOCATION, "1");
+  } catch (_) {}
+  captureCurrentLocation({ interactive: false });
+}
+
+function openLocationSheet() {
+  const sheet = document.getElementById("locationSheetBg");
+  if (!sheet) return;
+  sheet.style.display = "flex";
+  const input = document.getElementById("locationSearchInput");
+  if (input) {
+    input.value = activeDeliveryLocation?.address || "";
+    setTimeout(() => input.focus(), 80);
+  }
+  renderPopularLocationPills();
+  renderSavedLandmarkPills();
+  const localMatches = activeDeliveryLocation ? [] : localLocationResults(input?.value || "");
+  locationSearchResults = localMatches;
+  renderLocationResults(localMatches);
+  const status = document.getElementById("locationSearchStatus");
+  if (status) status.textContent = "";
+}
+
+function closeLocationSheet() {
+  const sheet = document.getElementById("locationSheetBg");
+  if (sheet) sheet.style.display = "none";
+}
+
+function localLocationResults(query) {
+  const normalized = normalizeLocationText(query);
+  if (!normalized) return [];
+  const matches = [];
+  for (const location of ADO_EKITI_LOCATIONS) {
+    const aliases = [location.label, location.area, location.address, ...(location.aliases || [])];
+    const score = aliases.reduce((best, alias) => {
+      const needle = normalizeLocationText(alias);
+      if (needle && normalized.includes(needle)) return Math.max(best, needle.length);
+      return best;
+    }, 0);
+    if (score > 0) matches.push({ location, score });
+  }
+  return matches
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map(({ location }) => locationFromMatch(location, location.address, "address"));
+}
+
+function renderLocationResults(results) {
+  const box = document.getElementById("locationResults");
+  if (!box) return;
+  if (!results.length) {
+    box.innerHTML = "";
     return;
   }
-  updateLocationStatus(coords.missing
-    ? "Set your location so Zelo can verify the delivery distance."
-    : "Manual coordinates set.");
-  syncCart({ skipServerQuote: true });
-  scheduleServerQuote();
+  box.innerHTML = results.map((item, index) => `
+    <button type="button" class="location-result" data-location-result-index="${index}">
+      <strong>${escapeHtml(item.label || "Location")}</strong>
+      <span>${escapeHtml(item.address || item.area || "Ado-Ekiti")}</span>
+    </button>
+  `).join("");
+}
+
+async function searchDeliveryAddress(query) {
+  const text = String(query || "").trim();
+  const status = document.getElementById("locationSearchStatus");
+  if (text.length < 2) {
+    if (status) status.textContent = "Enter a landmark or street.";
+    return;
+  }
+  const local = localLocationResults(text);
+  if (local.length) {
+    locationSearchResults = local;
+    renderLocationResults(local);
+    if (status) status.textContent = "";
+    return;
+  }
+  if (status) status.textContent = "Searching...";
+  try {
+    const resolved = await geocodeAdoEkitiAddress(text);
+    if (resolved) {
+      locationSearchResults = [resolved];
+      renderLocationResults(locationSearchResults);
+      if (status) status.textContent = "Found on OpenStreetMap.";
+    } else {
+      locationSearchResults = [];
+      renderLocationResults([]);
+      if (status) status.textContent = "No match. Try a nearby landmark.";
+    }
+  } catch (_) {
+    locationSearchResults = [];
+    renderLocationResults([]);
+    if (status) status.textContent = "Search unavailable. Try a saved landmark.";
+  }
+}
+
+async function geocodeAdoEkitiAddress(address) {
+  const text = String(address || "").trim();
+  if (!text) return null;
+  const cacheKey = normalizeLocationText(text);
+  if (addressGeocodeCache.has(cacheKey)) return addressGeocodeCache.get(cacheKey);
+  const url = new URL("https://nominatim.openstreetmap.org/search");
+  url.searchParams.set("format", "jsonv2");
+  url.searchParams.set("limit", "1");
+  url.searchParams.set("countrycodes", "ng");
+  url.searchParams.set("addressdetails", "1");
+  url.searchParams.set("q", `${text}, Ado-Ekiti, Ekiti State, Nigeria`);
+  const res = await fetch(url.toString(), {
+    headers: { Accept: "application/json", "Accept-Language": "en" }
+  });
+  if (!res.ok) throw new Error("Address search unavailable");
+  const rows = await res.json().catch(() => []);
+  const top = Array.isArray(rows) ? rows[0] : null;
+  const latitude = Number(top?.lat);
+  const longitude = Number(top?.lon);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    addressGeocodeCache.set(cacheKey, null);
+    return null;
+  }
+  const nearby = findAdoEkitiLocation(top?.display_name || text);
+  const area = nearby?.area || nearestAdoEkitiArea(latitude, longitude)?.area || "Ado-Ekiti";
+  const location = {
+    label: String(top?.name || text).trim().slice(0, 80) || area,
+    area,
+    address: text,
+    latitude,
+    longitude,
+    source: "address"
+  };
+  addressGeocodeCache.set(cacheKey, location);
+  return location;
+}
+
+async function resolveAddressToLocation(address, { allowNetwork = true } = {}) {
+  const text = String(address || "").trim();
+  if (!text) return null;
+  const local = findAdoEkitiLocation(text);
+  if (local) return locationFromMatch(local, text, "address");
+  if (!allowNetwork) return null;
+  return geocodeAdoEkitiAddress(text);
+}
+
+async function ensureDeliveryCoordinatesForAddress({ allowNetwork = false } = {}) {
+  const addressInput = document.getElementById("addrField");
+  const address = addressInput?.value.trim() || "";
+  if (!address) return getDeliveryCoordinates();
+  if (activeDeliveryLocation && addressMatchesActiveLocation(address)) {
+    return getDeliveryCoordinates();
+  }
+  const resolved = await resolveAddressToLocation(address, { allowNetwork });
+  if (resolved) {
+    setActiveDeliveryLocation(resolved, { refresh: false, prefillAddress: false });
+    return getDeliveryCoordinates();
+  }
+  if (activeDeliveryLocation) {
+    return {
+      ok: true,
+      latitude: null,
+      longitude: null,
+      missing: true,
+      label: activeDeliveryLocation.label,
+      address,
+      area: activeDeliveryLocation.area,
+      source: activeDeliveryLocation.source
+    };
+  }
+  return getDeliveryCoordinates();
 }
 
 function currentQuoteKey() {
@@ -174,12 +514,13 @@ function currentQuoteKey() {
     .map(item => `${item.id}:${item.qty}`)
     .sort()
     .join(",");
-  const lat = coords.ok && coords.latitude !== null ? coords.latitude.toFixed(6) : "";
-  const lng = coords.ok && coords.longitude !== null ? coords.longitude.toFixed(6) : "";
-  const zone = document.getElementById("custZone")?.value || "";
+  const lat = coords.latitude !== null ? coords.latitude.toFixed(6) : "";
+  const lng = coords.longitude !== null ? coords.longitude.toFixed(6) : "";
+  const zone = getDeliveryZoneLabel();
   const tier = document.getElementById("courierTier")?.value || "standard";
   const email = document.getElementById("custEmail")?.value.trim() || "";
   const phone = document.getElementById("custPhone")?.value.trim() || "";
+  const address = document.getElementById("addrField")?.value.trim() || "";
   return [
     cart[0]?.vendor_id || "",
     zone,
@@ -187,6 +528,7 @@ function currentQuoteKey() {
     itemsKey,
     lat,
     lng,
+    normalizeLocationText(address),
     groupCartToken || "",
     email,
     phone,
@@ -216,14 +558,9 @@ async function refreshServerQuote({ silent = true } = {}) {
     return;
   }
 
+  await ensureDeliveryCoordinatesForAddress({ allowNetwork: false });
   const coords = getDeliveryCoordinates();
   const requestKey = currentQuoteKey();
-  if (!coords.ok) {
-    latestServerQuote = null;
-    latestQuoteError = { key: requestKey, message: coords.error };
-    syncCart({ skipServerQuote: true });
-    return;
-  }
 
   try {
     const res = await fetch(`${workerUrl}/api/quote`, {
@@ -231,7 +568,8 @@ async function refreshServerQuote({ silent = true } = {}) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         vendorId: cart[0].vendor_id,
-        deliveryZone: document.getElementById("custZone")?.value || "",
+        deliveryZone: getDeliveryZoneLabel(),
+        deliveryAddress: document.getElementById("addrField")?.value.trim() || "",
         courierTier: document.getElementById("courierTier")?.value || "standard",
         items: cart.map(item => ({ id: item.id, qty: item.qty })),
         groupCartToken: groupCartToken || "",
@@ -441,36 +779,73 @@ function loadLandmarks() {
 }
 
 function renderLandmarks() {
-  const select = document.getElementById("landmarkSelect");
-  if (!select) return;
+  const box = document.getElementById("savedLandmarkPills");
+  if (!box) return;
   const list = Array.isArray(landmarks) ? landmarks : [];
-  select.innerHTML = `<option value="">Saved landmarks</option>` + list.map((item, index) =>
-    `<option value="${index}">${escapeHtml(item.label || "Custom")} — ${escapeHtml(item.address || "")}</option>`
+  if (!list.length) {
+    box.innerHTML = `<span style="font-size:12px;color:var(--muted);">No saved landmarks yet. Save one from checkout.</span>`;
+    return;
+  }
+  box.innerHTML = list.map((item, index) =>
+    `<button type="button" class="location-pill-chip" data-saved-index="${index}">${escapeHtml(item.label || "Custom")}</button>`
   ).join("");
 }
 
-function applyLandmark(index) {
+function renderSavedLandmarkPills() {
+  renderLandmarks();
+}
+
+function renderPopularLocationPills() {
+  const box = document.getElementById("popularLocationPills");
+  if (!box) return;
+  const preferred = ["campus", "ajilosun", "fajuyi", "iworoko", "fedpoly", "nova-road", "old-garage", "eksu"];
+  const selected = preferred
+    .map(key => ADO_EKITI_LOCATIONS.find(location => location.key === key))
+    .filter(Boolean);
+  box.innerHTML = selected.map(location =>
+    `<button type="button" class="location-pill-chip" data-popular-key="${escapeHtml(location.key)}">${escapeHtml(location.label)}</button>`
+  ).join("");
+}
+
+function selectPopularLocation(key) {
+  const match = ADO_EKITI_LOCATIONS.find(location => location.key === key);
+  if (!match) return;
+  const selected = locationFromMatch(match, match.address, "address");
+  setActiveDeliveryLocation(selected);
+  closeLocationSheet();
+  showToast(`${selected.label} selected.`, "success");
+}
+
+async function applyLandmark(index) {
   const item = (landmarks || [])[Number(index)];
   if (!item) return;
-  const addr = document.getElementById("addrField");
-  const zone = document.getElementById("custZone");
-  if (addr) addr.value = item.address || "";
-  if (zone && item.zone) {
-    zone.value = item.zone;
-    syncZoneFromCheckout();
-  }
   const hasCoordinates = item.latitude !== null && item.latitude !== undefined &&
     item.longitude !== null && item.longitude !== undefined;
   const latitude = hasCoordinates ? Number(item.latitude) : NaN;
   const longitude = hasCoordinates ? Number(item.longitude) : NaN;
+  let resolved = null;
   if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-    setDeliveryCoordinateInputs(latitude, longitude);
-    updateLocationStatus("Saved landmark coordinates applied.");
+    resolved = {
+      label: item.label || item.area || "Saved landmark",
+      area: item.area || item.zone || item.label || "Ado-Ekiti",
+      address: item.address || `${item.label || "Saved landmark"}, Ado-Ekiti`,
+      latitude,
+      longitude,
+      source: "landmark"
+    };
   } else {
-    latestServerQuote = null;
-    syncCart();
+    resolved = await resolveAddressToLocation(item.address || item.label, { allowNetwork: true });
+    if (resolved) {
+      resolved = { ...resolved, label: item.label || resolved.label, source: "landmark" };
+    }
   }
-  showToast(`${item.label || "Landmark"} filled in.`, "success");
+  if (!resolved) {
+    showToast("We couldn't resolve that saved landmark. Search for it instead.", "warning");
+    return;
+  }
+  setActiveDeliveryLocation(resolved);
+  closeLocationSheet();
+  showToast(`${resolved.label} selected.`, "success");
 }
 
 async function syncLandmarksFromCloud() {
@@ -499,28 +874,31 @@ async function syncLandmarksFromCloud() {
 
 async function saveCurrentLandmark() {
   const addr = document.getElementById("addrField")?.value.trim() || "";
-  const zone = document.getElementById("custZone")?.value || "";
   if (!addr) {
     showToast("Enter a delivery address first.", "warning");
     return;
   }
+  const coords = await ensureDeliveryCoordinatesForAddress({ allowNetwork: true });
   const label = await showPrompt({
     title: "Save this landmark",
     message: "Choose a short label so checkout is faster next time.",
     label: "Label",
     placeholder: "Home, Hostel, Office, Custom",
-    value: "Home",
+    value: activeDeliveryLocation?.label && activeDeliveryLocation.label !== "Current location (Ado-Ekiti)"
+      ? activeDeliveryLocation.label.slice(0, 30)
+      : "Home",
     maxLength: 30,
     confirmText: "Save landmark"
   });
   if (label === null) return;
-  const coords = getDeliveryCoordinates();
+  const area = activeDeliveryLocation?.area || getDeliveryZoneLabel();
   const entry = {
     label: String(label || "Custom").trim().slice(0, 30) || "Custom",
     address: addr,
-    zone
+    zone: area,
+    area
   };
-  if (coords.ok && coords.latitude !== null && coords.longitude !== null) {
+  if (coords.latitude !== null && coords.longitude !== null) {
     entry.latitude = coords.latitude;
     entry.longitude = coords.longitude;
   }
@@ -538,7 +916,7 @@ async function saveCurrentLandmark() {
       user_id: user.id,
       label: entry.label,
       address: entry.address,
-      zone: entry.zone
+      zone: entry.area
     };
     let saved = await db.from("zelo_saved_landmarks").upsert({
       ...baseRow,
@@ -827,11 +1205,12 @@ async function reorderOrder(code) {
   document.getElementById("custPhone").value = record.buyer_phone || document.getElementById("custPhone").value;
   document.getElementById("addrField").value = record.delivery_address || "";
   document.getElementById("sellerNoteField").value = record.seller_note || "";
-  document.getElementById("courierTier").value = record.courier_tier || "standard";
-  if (record.delivery_zone) {
-    document.getElementById("custZone").value = record.delivery_zone;
-    syncZoneFromCheckout();
+  const pastAddress = record.delivery_address || "";
+  const pastMatch = findAdoEkitiLocation(pastAddress) || findAdoEkitiLocation(record.delivery_zone || "");
+  if (pastMatch) {
+    setActiveDeliveryLocation(locationFromMatch(pastMatch, pastAddress || record.delivery_zone, "address"), { refresh: false });
   }
+  setCourierTier(record.courier_tier || "standard", { refresh: false });
   updateSellerNoteCounter();
   syncCart();
   openCheckout();
@@ -893,19 +1272,20 @@ function switchView(viewId) {
   }
 }
 
-function cycleZone() {
-  zoneIdx = (zoneIdx + 1) % zones.length;
-  document.getElementById("zoneText").textContent = zones[zoneIdx];
-  document.getElementById("custZone").value = zones[zoneIdx];
-  syncCart();
-}
-
-function syncZoneFromCheckout() {
-  const z = document.getElementById("custZone").value;
-  const idx = zones.indexOf(z);
-  if (idx !== -1) zoneIdx = idx;
-  document.getElementById("zoneText").textContent = z;
-  syncCart();
+function setCourierTier(value, { refresh = true } = {}) {
+  const tier = ["standard", "express", "bulk"].includes(value) ? value : "standard";
+  const input = document.getElementById("courierTier");
+  if (input) input.value = tier;
+  document.querySelectorAll("#tierPills [data-tier]").forEach(button => {
+    const active = button.getAttribute("data-tier") === tier;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+  if (refresh) {
+    latestServerQuote = null;
+    latestQuoteError = null;
+    syncCart();
+  }
 }
 
 function updateSellerNoteCounter() {
@@ -926,9 +1306,82 @@ function setCat(c) {
   renderFeed();
 }
 
+function selectLocationResult(index) {
+  const selected = locationSearchResults[Number(index)];
+  if (!selected) return;
+  setActiveDeliveryLocation(selected);
+  closeLocationSheet();
+  showToast(`${selected.label} selected.`, "success");
+}
+
+function onDeliveryAddressInput() {
+  const address = document.getElementById("addrField")?.value.trim() || "";
+  latestServerQuote = null;
+  latestQuoteError = null;
+  const match = findAdoEkitiLocation(address);
+  if (match) {
+    setActiveDeliveryLocation(locationFromMatch(match, address, "address"), {
+      refresh: false,
+      prefillAddress: false
+    });
+  }
+  scheduleServerQuote(900);
+}
+
+async function onDeliveryAddressChanged() {
+  const address = document.getElementById("addrField")?.value.trim() || "";
+  if (!address) return;
+  const match = findAdoEkitiLocation(address);
+  if (match) {
+    setActiveDeliveryLocation(locationFromMatch(match, address, "address"), {
+      refresh: false,
+      prefillAddress: false
+    });
+  } else {
+    const resolved = await resolveAddressToLocation(address, { allowNetwork: true });
+    if (resolved) {
+      setActiveDeliveryLocation(resolved, { refresh: false, prefillAddress: false });
+    } else if (activeDeliveryLocation && !addressMatchesActiveLocation(address)) {
+      detachActiveDeliveryLocation();
+    }
+  }
+  latestServerQuote = null;
+  latestQuoteError = null;
+  scheduleServerQuote(0);
+}
+
 function bindControls() {
   const byId = (id) => document.getElementById(id);
-  byId("cycleZoneBtn")?.addEventListener("click", cycleZone);
+  byId("locationPillBtn")?.addEventListener("click", openLocationSheet);
+  byId("closeLocationBtn")?.addEventListener("click", closeLocationSheet);
+  byId("changeLocationBtn")?.addEventListener("click", openLocationSheet);
+  byId("locationSheetBg")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) closeLocationSheet();
+  });
+  byId("useLocationBtn")?.addEventListener("click", () => captureCurrentLocation({ interactive: true }));
+  byId("locationSearchForm")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    searchDeliveryAddress(byId("locationSearchInput")?.value || "");
+  });
+  byId("locationSearchInput")?.addEventListener("input", (event) => {
+    const local = localLocationResults(event.target.value);
+    locationSearchResults = local;
+    renderLocationResults(local);
+    const status = byId("locationSearchStatus");
+    if (status) status.textContent = local.length ? "" : "Press Search to look up this address.";
+  });
+  byId("locationResults")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-location-result-index]");
+    if (button) selectLocationResult(button.getAttribute("data-location-result-index"));
+  });
+  byId("savedLandmarkPills")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-saved-index]");
+    if (button) applyLandmark(button.getAttribute("data-saved-index"));
+  });
+  byId("popularLocationPills")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-popular-key]");
+    if (button) selectPopularLocation(button.getAttribute("data-popular-key"));
+  });
   byId("searchInput")?.addEventListener("input", renderFeed);
   byId("searchBtn")?.addEventListener("click", renderFeed);
   byId("shareStoreBtn")?.addEventListener("click", shareStore);
@@ -939,8 +1392,12 @@ function bindControls() {
   byId("sheetBg")?.addEventListener("click", (e) => { if (e.target === e.currentTarget) closeCheckout(); });
   byId("closeCheckoutBtn")?.addEventListener("click", closeCheckout);
   byId("clearCartBtn")?.addEventListener("click", clearCart);
-  byId("custZone")?.addEventListener("change", syncZoneFromCheckout);
-  byId("courierTier")?.addEventListener("change", syncCart);
+  byId("tierPills")?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-tier]");
+    if (button) setCourierTier(button.getAttribute("data-tier"));
+  });
+  byId("addrField")?.addEventListener("input", onDeliveryAddressInput);
+  byId("addrField")?.addEventListener("change", onDeliveryAddressChanged);
   byId("sellerNoteField")?.addEventListener("input", updateSellerNoteCounter);
   byId("giftToggle")?.addEventListener("change", () => {
     const fields = byId("giftFields");
@@ -950,12 +1407,7 @@ function bindControls() {
     const counter = byId("giftMessageCount");
     if (counter) counter.textContent = `${byId("giftMessage").value.length}/240`;
   });
-  byId("landmarkSelect")?.addEventListener("change", (event) => applyLandmark(event.target.value));
   byId("saveLandmarkBtn")?.addEventListener("click", saveCurrentLandmark);
-  byId("useLocationBtn")?.addEventListener("click", useCurrentLocation);
-  byId("clearLocationBtn")?.addEventListener("click", clearDeliveryLocation);
-  byId("deliveryLat")?.addEventListener("input", onManualCoordinatesChanged);
-  byId("deliveryLng")?.addEventListener("input", onManualCoordinatesChanged);
   byId("custEmail")?.addEventListener("change", () => { refreshPerks(); scheduleServerQuote(); });
   byId("custPhone")?.addEventListener("change", () => { refreshPerks(); scheduleServerQuote(); });
   byId("groupMemberName")?.addEventListener("input", (event) => {
@@ -969,12 +1421,22 @@ function bindControls() {
   byId("paystackBtn")?.addEventListener("click", triggerPaystack);
 }
 
+function marketplaceVendorsUrl(workerUrl) {
+  const url = new URL(`${workerUrl}/api/vendors`);
+  const coords = getDeliveryCoordinates();
+  if (coords.latitude !== null && coords.longitude !== null) {
+    url.searchParams.set("buyerLat", String(coords.latitude));
+    url.searchParams.set("buyerLng", String(coords.longitude));
+  }
+  return url.toString();
+}
+
 async function fetchMarketplaceData() {
   const workerUrl = String(cfg.WORKER_URL || "").replace(/\/$/, "");
   if (workerUrl) {
     try {
       const [vRes, lRes] = await Promise.all([
-        fetch(`${workerUrl}/api/vendors`, { headers: { Accept: "application/json" } }),
+        fetch(marketplaceVendorsUrl(workerUrl), { headers: { Accept: "application/json" } }),
         fetch(`${workerUrl}/api/listings`, { headers: { Accept: "application/json" } })
       ]);
       if (vRes.ok && lRes.ok) {
@@ -1009,6 +1471,93 @@ async function fetchMarketplaceData() {
   };
 }
 
+function vendorFeeInfo(vendor) {
+  const baseFee = Number(vendor?.delivery_fee);
+  const hasBaseFee = Number.isFinite(baseFee) && baseFee >= 0;
+  if (vendor?.estimatedDeliveryAvailable === false) {
+    return { label: "Out of range", tag: "Outside delivery range", available: false };
+  }
+  if (vendor?.estimatedDeliveryFee !== null && vendor?.estimatedDeliveryFee !== undefined) {
+    const fee = Number(vendor.estimatedDeliveryFee);
+    if (Number.isFinite(fee)) {
+      const label = fee === 0 ? "Free" : `₦${fee.toLocaleString()}`;
+      const distance = Number(vendor.estimatedRoadDistanceKm ?? vendor.estimatedDistanceKm);
+      const distanceText = Number.isFinite(distance) ? `${distance.toFixed(1)} km` : "";
+      return { label, tag: distanceText ? `${label} · ${distanceText}` : `${label} Dispatch`, available: true, estimated: true };
+    }
+  }
+  const fallbackFee = hasBaseFee ? baseFee : 1000;
+  return {
+    label: fallbackFee === 0 ? "Free" : `₦${fallbackFee.toLocaleString()}`,
+    tag: fallbackFee === 0 ? "Free Delivery" : `₦${fallbackFee.toLocaleString()} Dispatch`,
+    available: true,
+    estimated: false
+  };
+}
+
+function stripVendorEstimate(vendor) {
+  const {
+    estimatedDeliveryFee,
+    estimatedDistanceKm,
+    estimatedRoadDistanceKm,
+    estimatedDeliveryAvailable,
+    deliveryEstimateSource,
+    ...rest
+  } = vendor || {};
+  return rest;
+}
+
+async function refreshVendorDeliveryEstimates() {
+  const workerUrl = workerBase();
+  if (!workerUrl || !vendors.length) return;
+  const coords = getDeliveryCoordinates();
+  if (coords.latitude === null || coords.longitude === null) {
+    vendors = vendors.map(stripVendorEstimate);
+    renderVendors();
+    renderFeed();
+    if (currentStoreSlug) updateOpenStoreFee();
+    return;
+  }
+  const requestId = (refreshVendorDeliveryEstimates.requestId || 0) + 1;
+  refreshVendorDeliveryEstimates.requestId = requestId;
+  try {
+    const res = await fetch(marketplaceVendorsUrl(workerUrl), { headers: { Accept: "application/json" } });
+    if (!res.ok) return;
+    const rows = await res.json().catch(() => []);
+    if (!Array.isArray(rows) || requestId !== refreshVendorDeliveryEstimates.requestId) return;
+    const estimatesById = Object.fromEntries(rows.map(vendor => [String(vendor.id), vendor]));
+    vendors = vendors.map(vendor => {
+      const estimate = estimatesById[String(vendor.id)];
+      if (!estimate || estimate.estimatedDeliveryFee === undefined) {
+        return stripVendorEstimate(vendor);
+      }
+      return {
+        ...vendor,
+        estimatedDeliveryFee: estimate.estimatedDeliveryFee,
+        estimatedDistanceKm: estimate.estimatedDistanceKm,
+        estimatedRoadDistanceKm: estimate.estimatedRoadDistanceKm,
+        estimatedDeliveryAvailable: estimate.estimatedDeliveryAvailable,
+        deliveryEstimateSource: estimate.deliveryEstimateSource || null
+      };
+    });
+    const vendorMap = Object.fromEntries(vendors.map(vendor => [String(vendor.id), vendor]));
+    products = products.map(product => ({
+      ...product,
+      vendors: vendorMap[String(product.vendor_id)] || product.vendors
+    }));
+    renderVendors();
+    renderFeed();
+    if (currentStoreSlug) updateOpenStoreFee();
+  } catch (_) {}
+}
+
+function updateOpenStoreFee() {
+  const vendor = vendors.find(item => item.slug === currentStoreSlug);
+  const feeEl = document.getElementById("stFee");
+  if (!vendor || !feeEl) return;
+  feeEl.textContent = vendorFeeInfo(vendor).label;
+}
+
 async function loadMarketplace() {
   if (!db && !(cfg.WORKER_URL || "").trim()) {
     document.getElementById("vendorCarousel").innerHTML = `<div class="empty-state">Add your Supabase URL &amp; Key in <code>config.js</code> to load live stores.</div>`;
@@ -1021,7 +1570,7 @@ async function loadMarketplace() {
 
   products = (data.listings || [])
     .filter(p => p.in_stock !== false)
-    .map(p => ({ ...p, vendors: p.vendors || vendorMap[String(p.vendor_id)] }))
+    .map(p => ({ ...p, vendors: vendorMap[String(p.vendor_id)] || p.vendors }))
     .filter(p => p.vendors && vendorMap[String(p.vendors.id)]);
 
   renderVendors();
@@ -1030,6 +1579,10 @@ async function loadMarketplace() {
   renderOrderHistory();
   renderPerksCard();
   loadLandmarks();
+  const initialCoords = getDeliveryCoordinates();
+  if (initialCoords.latitude !== null && initialCoords.longitude !== null) {
+    refreshVendorDeliveryEstimates();
+  }
   if (orderHistory?.[0]?.email) refreshPerks();
 
   const params = new URLSearchParams(window.location.search);
@@ -1070,10 +1623,11 @@ function renderVendors() {
     return;
   }
   box.innerHTML = vendors.map(v => {
-    const feeTag = v.delivery_fee === 0 ? "Free" : `₦${v.delivery_fee}`;
+    const feeInfo = vendorFeeInfo(v);
+    const feeTag = feeInfo.label;
     const openNow = isVendorOpenNow(v);
     const promoBadge = openNow
-      ? (v.delivery_fee === 0 ? "Free Delivery" : (v.promo || `₦${v.delivery_fee} Dispatch`))
+      ? (feeInfo.estimated ? feeInfo.tag : (v.promo || feeInfo.tag))
       : "Closed now";
     return `
       <div class="v-card" data-open-slug="${escapeHtml(v.slug)}"${openNow ? "" : ' style="opacity:.72;"'}>
@@ -1142,7 +1696,7 @@ function openStore(slug) {
   document.getElementById("stTime").textContent = openNow
     ? (v.prep_time || "20-35'")
     : "Closed now";
-  document.getElementById("stFee").textContent = v.delivery_fee === 0 ? "Free" : "₦" + v.delivery_fee;
+  document.getElementById("stFee").textContent = vendorFeeInfo(v).label;
 
   const storeItems = products.filter(p => p.vendor_id === v.id);
   document.getElementById("storeGrid").innerHTML = storeItems.length
@@ -1306,9 +1860,8 @@ async function addItem(id, instantBuy) {
   const DEFAULT_VENDOR_DELIVERY_FEE_NAIRA = 1000;
 
   function getCourierQuote() {
-  const zoneEl = document.getElementById("custZone");
   const tierEl = document.getElementById("courierTier");
-  const zone = zoneEl ? zoneEl.value : document.getElementById("zoneText").textContent;
+  const zone = getDeliveryZoneLabel();
   const tier = tierEl ? tierEl.value : "standard";
   const tierConfig = {
     standard: { name: "Standard Dispatch", add: 0 },
@@ -1439,7 +1992,11 @@ async function addItem(id, instantBuy) {
 }
 
 function openCheckout() {
-  document.getElementById("custZone").value = document.getElementById("zoneText").textContent;
+  const addressInput = document.getElementById("addrField");
+  if (addressInput && !addressInput.value.trim() && activeDeliveryLocation?.address) {
+    addressInput.value = activeDeliveryLocation.address;
+  }
+  updateCheckoutLocationCard();
   document.getElementById("sheetBg").style.display = "flex";
   renderLoyaltyBox(lastLoyalty, lastPerks?.availableCreditNaira || 0, 0);
   if (document.getElementById("custEmail")?.value.trim()) refreshPerks();
@@ -1469,7 +2026,7 @@ async function triggerPaystack() {
   const name = document.getElementById("custName").value.trim();
   const phone = document.getElementById("custPhone").value.trim();
   const email = document.getElementById("custEmail").value.trim();
-  const zone = document.getElementById("custZone").value;
+  let zone = getDeliveryZoneLabel();
   const tier = document.getElementById("courierTier").value;
   const addr = document.getElementById("addrField").value.trim();
   const note = document.getElementById("noteField").value.trim();
@@ -1478,16 +2035,13 @@ async function triggerPaystack() {
   const recipientName = document.getElementById("recipientName")?.value.trim() || "";
   const recipientPhone = document.getElementById("recipientPhone")?.value.trim() || "";
   const giftMessage = document.getElementById("giftMessage")?.value.trim().slice(0, 240) || "";
-  const deliveryLocation = getDeliveryCoordinates();
 
   if (!name || !phone || !email || !addr) {
     showToast("Please enter your Name, Phone Number, Email, and Delivery Address.", "warning");
     return;
   }
-  if (!deliveryLocation.ok) {
-    showToast(deliveryLocation.error, "warning");
-    return;
-  }
+  const deliveryLocation = await ensureDeliveryCoordinatesForAddress({ allowNetwork: true });
+  zone = getDeliveryZoneLabel();
   if (isGift && (!recipientName || !recipientPhone)) {
     showToast("Add the recipient's name and phone for a gift order.", "warning");
     return;
@@ -1586,12 +2140,9 @@ async function triggerPaystack() {
     document.getElementById("addrField").value = "";
     document.getElementById("noteField").value = "";
     document.getElementById("sellerNoteField").value = "";
-    if (document.getElementById("deliveryLat")) document.getElementById("deliveryLat").value = "";
-    if (document.getElementById("deliveryLng")) document.getElementById("deliveryLng").value = "";
     locationAccuracyMeters = null;
     latestServerQuote = null;
     latestQuoteError = null;
-    updateLocationStatus("Set your location so Zelo can verify the delivery distance.");
     document.getElementById("giftToggle").checked = false;
     document.getElementById("giftFields").style.display = "none";
     document.getElementById("recipientName").value = "";
@@ -1675,6 +2226,7 @@ async function triggerPaystack() {
       body: JSON.stringify({
         vendorId,
         deliveryZone: zone,
+        deliveryAddress: addr,
         deliveryLatitude: deliveryLocation.latitude,
         deliveryLongitude: deliveryLocation.longitude,
         courierTier: tier,
@@ -1951,8 +2503,11 @@ document.addEventListener("click", (event) => {
 
 bindControls();
 renderPills();
+updateLocationPill();
+updateCheckoutLocationCard();
 syncCart();
 loadLandmarks();
 renderOrderHistory();
 renderPerksCard();
 loadMarketplace();
+maybeAutoCaptureLocation();

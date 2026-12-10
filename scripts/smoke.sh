@@ -83,6 +83,11 @@ bold "1b. Public marketplace endpoints"
 req GET "$WORKER_URL/api/vendors" "" "Origin: $ORIGIN"
 if [ "$HTTP_CODE" = "200" ] && body_has '^\['; then
   ok "/api/vendors returns a JSON array"
+  if body_has '"latitude"' || body_has '"longitude"'; then
+    bad "public vendors leaked exact vendor coordinates" "$(cat "$TMP/body")"
+  else
+    ok "public vendors do not expose exact vendor coordinates"
+  fi
 else
   bad "public vendors failed (HTTP $HTTP_CODE)" "$(cat "$TMP/body")"
 fi

@@ -28,6 +28,32 @@ const DELIVERY_CODE_HASH_RE = /^[0-9a-f]{64}$/;
 
 const PUBLIC_VENDOR_COLUMNS = "id,name,handle,slug,bio,zone,prep_time,delivery_fee,banner_url,rating,promo,is_active,is_accepting_orders,opening_time,closing_time,working_days,created_at";
 const GPS_VENDOR_COLUMNS = "latitude,longitude,max_delivery_radius_km";
+const ADO_EKITI_LOCATIONS = [
+  { key: "ajilosun", area: "Ajilosun", latitude: 7.6011142, longitude: 5.2209636, aliases: ["ajilosun", "ajilosun street"] },
+  { key: "fajuyi", area: "Fajuyi", latitude: 7.615, longitude: 5.225, aliases: ["fajuyi", "fajuyi park", "fajuyi square"] },
+  { key: "adebayo", area: "Adebayo", latitude: 7.618, longitude: 5.229, aliases: ["adebayo", "adebayo area"] },
+  { key: "gra", area: "GRA", latitude: 7.6247553, longitude: 5.2062991, aliases: ["gra", "g r a", "government reserved area"] },
+  { key: "okesa", area: "Okesa", latitude: 7.625, longitude: 5.224, aliases: ["okesa", "okesha"] },
+  { key: "eksu", area: "EKSU", latitude: 7.6833, longitude: 5.2333, aliases: ["eksu", "ekiti state university", "eksu campus"] },
+  { key: "iworoko", area: "Iworoko", latitude: 7.7167, longitude: 5.2333, aliases: ["iworoko", "iworoko ekiti", "satellite hostel", "iworoko road"] },
+  { key: "fedpoly", area: "FedPoly", latitude: 7.5949779, longitude: 5.2965888, aliases: ["fedpoly", "fed poly", "federal polytechnic", "poly road", "polytechnic road"] },
+  { key: "odo-ado", area: "Odo-Ado", latitude: 7.607, longitude: 5.22, aliases: ["odo ado", "odoado", "odo-ado"] },
+  { key: "basiri", area: "Basiri", latitude: 7.616, longitude: 5.235, aliases: ["basiri"] },
+  { key: "dalimore", area: "Dalimore", latitude: 7.623, longitude: 5.214, aliases: ["dalimore", "dallimore"] },
+  { key: "similoluwa", area: "Similoluwa", latitude: 7.639, longitude: 5.213, aliases: ["similoluwa", "similoluwa estate"] },
+  { key: "nova-road", area: "Nova Road", latitude: 7.626, longitude: 5.24, aliases: ["nova", "nova road"] },
+  { key: "omisanjana", area: "Omisanjana", latitude: 7.6, longitude: 5.25, aliases: ["omisanjana", "omisanjana road"] },
+  { key: "ureje", area: "Ureje", latitude: 7.605, longitude: 5.218, aliases: ["ureje"] },
+  { key: "old-garage", area: "Old Garage", latitude: 7.617, longitude: 5.228, aliases: ["old garage", "old park"] },
+  { key: "ilokun", area: "Ilokun", latitude: 7.65, longitude: 5.23, aliases: ["ilokun"] },
+  { key: "awedele", area: "Awedele", latitude: 7.618, longitude: 5.245, aliases: ["awedele"] },
+  { key: "ikere-road", area: "Ikere Road", latitude: 7.58, longitude: 5.24, aliases: ["ikere road", "ikere"] },
+  { key: "housing-estate", area: "Housing Estate", latitude: 7.632, longitude: 5.228, aliases: ["housing estate", "housing"] },
+  { key: "oke-ila", area: "Oke-Ila", latitude: 7.616, longitude: 5.245, aliases: ["oke ila", "oke-ila"] },
+  { key: "abuad", area: "ABUAD", latitude: 7.605102, longitude: 5.3066909, aliases: ["abuad", "afe babalola", "afe babalola university"] },
+  { key: "ajebamidele", area: "Ajebamidele", latitude: 7.61, longitude: 5.235, aliases: ["ajebamidele"] },
+  { key: "campus", area: "Ado-Ekiti Central", latitude: 7.6211, longitude: 5.2214, aliases: ["campus", "ado ekiti campus", "ado-ekiti campus"] }
+];
 const PUBLIC_PRODUCT_COLUMNS = "id,vendor_id,name,description,price,category,image_url,in_stock,created_at";
 const ADMIN_ORDER_BASE_COLUMNS = "id,vendor_id,order_code,dispatch_status,items,delivery_zone,courier_name,subtotal,total_amount,delivery_fee,buyer_name,buyer_phone,delivery_address,delivery_note,rider_info,pii_redacted,delivery_code_verified,created_at";
 const ADMIN_ORDER_SETTLEMENT_COLUMNS = "vendor_commission,vendor_payable,payout_status,payout_date,rider_name,rider_phone,rider_payout_status,rider_payout_date";
@@ -134,17 +160,74 @@ function normalizeOrderPayout(order) {
   };
 }
 
-async function fetchPublicVendors(env) {
-  const res = await fetch(
-    `${env.SUPABASE_URL}/rest/v1/vendors?select=${PUBLIC_VENDOR_COLUMNS}&is_active=eq.true&order=created_at.desc`,
-    { headers: serviceHeaders(env) }
-  );
-  if (!res.ok) {
-    console.warn("public vendors query failed:", res.status);
+async function fetchPublicVendors(env, buyerCoordinates = null) {
+  const haveBuyer = buyerCoordinates &&
+    Number.isFinite(Number(buyerCoordinates.latitude)) &&
+    Number.isFinite(Number(buyerCoordinates.longitude));
+  const selects = haveBuyer
+    ? [`${PUBLIC_VENDOR_COLUMNS},${GPS_VENDOR_COLUMNS}`, PUBLIC_VENDOR_COLUMNS]
+    : [PUBLIC_VENDOR_COLUMNS];
+  let res = null;
+  let selectedGps = false;
+  for (const select of selects) {
+    res = await fetch(
+      `${env.SUPABASE_URL}/rest/v1/vendors?select=${select}&is_active=eq.true&order=created_at.desc`,
+      { headers: serviceHeaders(env) }
+    );
+    if (res.ok) {
+      selectedGps = select.includes("latitude");
+      break;
+    }
+  }
+  if (!res?.ok) {
+    console.warn("public vendors query failed:", res?.status);
     return null;
   }
   const rows = await res.json().catch(() => null);
-  return Array.isArray(rows) ? rows : null;
+  if (!Array.isArray(rows)) return null;
+  const withoutGps = (row) => {
+    if (!row || typeof row !== "object") return row;
+    const { latitude, longitude, max_delivery_radius_km, ...safeRow } = row;
+    return safeRow;
+  };
+  if (!haveBuyer || !selectedGps) return rows.map(withoutGps);
+  const latitude = Number(buyerCoordinates.latitude);
+  const longitude = Number(buyerCoordinates.longitude);
+  return rows.map((row) => {
+    const {
+      latitude: vendorLatitude,
+      longitude: vendorLongitude,
+      max_delivery_radius_km,
+      ...safeRow
+    } = row || {};
+    const vendor = { ...row, latitude: vendorLatitude, longitude: vendorLongitude, max_delivery_radius_km };
+    const pricing = calculateDeliveryPricing({
+      vendor,
+      vendorBaseFeeNaira: getVendorBaseFeeNaira(vendor),
+      courierTier: "standard",
+      deliveryLatitude: latitude,
+      deliveryLongitude: longitude
+    });
+    if (!pricing.ok) {
+      return {
+        ...safeRow,
+        estimatedDeliveryFee: null,
+        estimatedDistanceKm: null,
+        estimatedRoadDistanceKm: null,
+        estimatedDeliveryAvailable: false,
+        deliveryEstimateSource: "outside_radius"
+      };
+    }
+    if (pricing.source !== "gps") return safeRow;
+    return {
+      ...safeRow,
+      estimatedDeliveryFee: pricing.deliveryFee,
+      estimatedDistanceKm: pricing.distanceKm,
+      estimatedRoadDistanceKm: pricing.roadDistanceKm,
+      estimatedDeliveryAvailable: true,
+      deliveryEstimateSource: "gps"
+    };
+  });
 }
 
 async function fetchPublicListings(env) {
@@ -637,6 +720,60 @@ function parseDeliveryCoordinates(latitude, longitude) {
   return { ok: true, latitude: lat.value, longitude: lng.value };
 }
 
+function normalizeLocationText(value) {
+  return String(value || "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function findAdoEkitiLocation(text) {
+  const haystack = ` ${normalizeLocationText(text)} `;
+  if (haystack.trim().length < 2) return null;
+  let best = null;
+  for (const location of ADO_EKITI_LOCATIONS) {
+    for (const alias of [location.area, ...(location.aliases || [])]) {
+      const needle = normalizeLocationText(alias);
+      if (!needle || !haystack.includes(` ${needle} `)) continue;
+      const score = needle.length * 10 + needle.split(" ").length * 5;
+      if (!best || score > best.score) best = { ...location, score };
+    }
+  }
+  return best;
+}
+
+function resolveDeliveryCoordinates({ latitude, longitude, address, area }) {
+  const parsed = parseDeliveryCoordinates(latitude, longitude);
+  if (!parsed.ok) return parsed;
+  if (parsed.latitude !== null) {
+    return { ok: true, latitude: parsed.latitude, longitude: parsed.longitude, source: "gps" };
+  }
+  const match = findAdoEkitiLocation(address) || findAdoEkitiLocation(area);
+  if (!match) {
+    return { ok: true, latitude: null, longitude: null, source: "none" };
+  }
+  return {
+    ok: true,
+    latitude: match.latitude,
+    longitude: match.longitude,
+    source: "address",
+    matchedArea: match.area
+  };
+}
+
+function getVendorBaseFeeNaira(vendor) {
+  const hasVendorFee =
+    vendor?.delivery_fee !== null &&
+    vendor?.delivery_fee !== undefined &&
+    vendor?.delivery_fee !== "" &&
+    !Number.isNaN(Number(vendor.delivery_fee));
+  return hasVendorFee
+    ? Math.max(0, Math.round(Number(vendor.delivery_fee)))
+    : DEFAULT_VENDOR_DELIVERY_FEE_NAIRA;
+}
+
 function getVendorGpsConfig(vendor) {
   const lat = parseCoordinate(vendor?.latitude, -90, 90);
   const lng = parseCoordinate(vendor?.longitude, -180, 180);
@@ -702,7 +839,7 @@ function calculateDeliveryPricing({
     return {
       ok: false,
       status: 400,
-      error: "Set your delivery location so Zelo can calculate the distance fee"
+      error: "Choose a delivery location or enter a nearby landmark so we can calculate the distance fee"
     };
   }
 
@@ -942,16 +1079,9 @@ async function buildOrderQuote(env, {
   });
 
   const vendorPayoutNaira = Math.max(0, subtotal - vendorCommissionNaira);
-  const hasVendorFee =
-    vendor.delivery_fee !== null &&
-    vendor.delivery_fee !== undefined &&
-    vendor.delivery_fee !== "" &&
-    !Number.isNaN(Number(vendor.delivery_fee));
   // GPS distance pricing uses the vendor's stored pickup coordinates. If the
   // vendor has not set coordinates yet, keep the legacy base-fee fallback.
-  const baseVendorFee = hasVendorFee
-    ? Math.max(0, Math.round(Number(vendor.delivery_fee)))
-    : DEFAULT_VENDOR_DELIVERY_FEE_NAIRA;
+  const baseVendorFee = getVendorBaseFeeNaira(vendor);
   const pricing = calculateDeliveryPricing({
     vendor,
     vendorBaseFeeNaira: baseVendorFee,
@@ -1042,7 +1172,12 @@ async function preparePendingCheckout(env, body) {
   const giftMessage = typeof body?.giftMessage === "string" ? body.giftMessage.trim().slice(0, 240) : "";
   const referralCode = normalizeReferralCode(body?.referralCode || body?.ref);
   const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
-  const coordinates = parseDeliveryCoordinates(body?.deliveryLatitude, body?.deliveryLongitude);
+  const coordinates = resolveDeliveryCoordinates({
+    latitude: body?.deliveryLatitude,
+    longitude: body?.deliveryLongitude,
+    address: deliveryAddress,
+    area: deliveryZone
+  });
 
   if (!vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
     return { ok: false, status: 400, error: "Missing or invalid checkout fields" };
@@ -1529,7 +1664,12 @@ export default {
         return jsonResponse(request, { error: "Marketplace service misconfigured" }, 500);
       }
       try {
-        const vendors = await fetchPublicVendors(env);
+        const lat = parseCoordinate(url.searchParams.get("buyerLat"), -90, 90);
+        const lng = parseCoordinate(url.searchParams.get("buyerLng"), -180, 180);
+        const buyerCoordinates = lat.ok && lng.ok && lat.value !== null && lng.value !== null
+          ? { latitude: lat.value, longitude: lng.value }
+          : null;
+        const vendors = await fetchPublicVendors(env, buyerCoordinates);
         if (!vendors) return jsonResponse(request, { error: "Could not load stores" }, 502);
         return jsonResponse(request, vendors);
       } catch (err) {
@@ -2196,10 +2336,16 @@ export default {
         const body = await request.json();
         const vendorId = typeof body?.vendorId === "string" ? body.vendorId.trim() : "";
         const deliveryZone = typeof body?.deliveryZone === "string" ? body.deliveryZone.trim() : "";
+        const deliveryAddress = typeof body?.deliveryAddress === "string" ? body.deliveryAddress.trim() : "";
         const customerEmail = typeof body?.customerEmail === "string" ? body.customerEmail.trim() : "";
         const customerPhone = typeof body?.customerPhone === "string" ? body.customerPhone.trim() : "";
         const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
-        const coordinates = parseDeliveryCoordinates(body?.deliveryLatitude, body?.deliveryLongitude);
+        const coordinates = resolveDeliveryCoordinates({
+          latitude: body?.deliveryLatitude,
+          longitude: body?.deliveryLongitude,
+          address: deliveryAddress,
+          area: deliveryZone
+        });
 
         if (!vendorId) {
           return jsonResponse(request, { error: "Missing vendor" }, 400);
@@ -2420,7 +2566,12 @@ export default {
         const giftMessage = typeof body?.giftMessage === "string" ? body.giftMessage.trim().slice(0, 240) : "";
         const referralCode = normalizeReferralCode(body?.referralCode || body?.ref);
         const groupCartToken = typeof body?.groupCartToken === "string" ? body.groupCartToken.trim() : "";
-        const coordinates = parseDeliveryCoordinates(body?.deliveryLatitude, body?.deliveryLongitude);
+        const coordinates = resolveDeliveryCoordinates({
+          latitude: body?.deliveryLatitude,
+          longitude: body?.deliveryLongitude,
+          address: deliveryAddress,
+          area: deliveryZone
+        });
 
         if (!isValidReference(reference) || !vendorId || !customerName || !customerPhone || !customerEmail || !deliveryAddress) {
           return jsonResponse(request, { error: "Missing or invalid checkout fields" }, 400);

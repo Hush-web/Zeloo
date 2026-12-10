@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://js.paystack.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api.paystack.co; frame-src https://js.paystack.co https://checkout.paystack.com; form-action 'self';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self' https://cdn.jsdelivr.net https://js.paystack.co; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' https://*.supabase.co https://*.workers.dev https://api.paystack.co https://nominatim.openstreetmap.org; frame-src https://js.paystack.co https://checkout.paystack.com; form-action 'self';">
   <meta name="color-scheme" content="light">
   <title>Zelo — Food & Essentials</title>
   <link rel="stylesheet" href="/ui.css" />
@@ -117,6 +117,43 @@
     .sum-line { display: flex; justify-content: space-between; margin-bottom: 5px; color: var(--muted); }
     .sum-total { display: flex; justify-content: space-between; font-size: 15px; font-weight: 800; color: var(--navy); border-top: 1px solid var(--border); padding-top: 8px; margin-top: 6px; }
     .checkout-btn { width: 100%; background: var(--emerald); color: #fff; border: none; padding: 15px; border-radius: 14px; font-size: 15px; font-weight: 800; cursor: pointer; }
+    .checkout-btn:disabled { opacity: .55; cursor: not-allowed; }
+
+    /* Delivery location */
+    .location-pill { max-width: 210px; overflow: hidden; text-overflow: ellipsis; }
+    .location-sheet-bg { z-index: 45; }
+    .location-sheet { max-height: 88vh; }
+    .location-current-btn { width: 100%; background: #ECFDF5; border: 1px solid #A7F3D0; color: #065F46; border-radius: 14px; padding: 13px 14px; font-size: 14px; font-weight: 800; cursor: pointer; text-align: left; }
+    .location-current-btn:disabled { opacity: .6; cursor: wait; }
+    .location-search-row { display: flex; gap: 8px; margin-top: 12px; }
+    .location-search-row .field { flex: 1; }
+    .location-search-row .mini-btn { white-space: nowrap; }
+    .location-results { display: flex; flex-direction: column; gap: 7px; margin-top: 10px; }
+    .location-result { width: 100%; text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 13px; padding: 11px 12px; cursor: pointer; color: var(--navy); }
+    .location-result:hover { border-color: var(--emerald); background: #F0FDF4; }
+    .location-result strong { display: block; font-size: 13px; }
+    .location-result span { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+    .location-saved-head { display: flex; justify-content: space-between; align-items: center; margin: 16px 0 7px; font-size: 12px; color: var(--muted); }
+    .location-pills { display: flex; flex-wrap: wrap; gap: 7px; }
+    .location-pill-chip { background: var(--surface); border: 1px solid var(--border); border-radius: 99px; padding: 8px 12px; font-size: 12px; font-weight: 700; color: var(--navy); cursor: pointer; }
+    .location-pill-chip:hover { border-color: var(--emerald); color: var(--emerald); }
+    .deliver-card { display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 15px; padding: 11px 12px; margin: 10px 0 4px; }
+    .deliver-card .deliver-copy { flex: 1; min-width: 0; }
+    .deliver-card .deliver-label { font-size: 10px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+    .deliver-card .deliver-main { font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .deliver-card .deliver-sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+    .address-row { display: flex; gap: 7px; }
+    .address-row .field { flex: 1; }
+    .address-save { width: 44px; flex: 0 0 44px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; color: var(--emerald); font-size: 19px; cursor: pointer; }
+    .address-save:hover { border-color: var(--emerald); background: #F0FDF4; }
+    .tier-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .tier-pill { background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 9px 5px; color: var(--muted); font-size: 11px; font-weight: 800; cursor: pointer; line-height: 1.25; }
+    .tier-pill small { display: block; font-size: 10px; font-weight: 600; margin-top: 2px; }
+    .tier-pill.active { background: var(--navy); border-color: var(--navy); color: #fff; }
+    .checkout-extra { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 4px; }
+    .checkout-extra summary { list-style: none; cursor: pointer; padding: 10px 0; font-size: 12px; font-weight: 800; color: var(--emerald); }
+    .checkout-extra summary::-webkit-details-marker { display: none; }
+    .checkout-extra[open] summary { color: var(--navy); }
 
     /* Track Order View */
     .panel { padding: 18px; }
@@ -160,7 +197,7 @@
     <section class="hero">
       <div class="hero-top">
         <h1>What do you<br>need?</h1>
-        <button type="button" class="zone-pill" id="cycleZoneBtn">📍 <span id="zoneText">Ado Ekiti • Campus</span> ▾</button>
+        <button type="button" class="zone-pill location-pill" id="locationPillBtn" title="Change delivery location">📍 <span id="locationPillText">Set delivery location</span> ▾</button>
       </div>
       <div class="search-row">
         <input type="text" id="searchInput" class="search-input" placeholder="Search Amala, Jollof, Panadol...">
@@ -274,6 +311,42 @@
     </button>
   </div>
 
+  <div class="sheet-bg location-sheet-bg" id="locationSheetBg">
+    <div class="sheet location-sheet">
+      <div class="sheet-top">
+        <div>
+          <strong style="font-family:Georgia,serif;font-size:20px;">Delivery location</strong>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px;">Where should we deliver your order?</div>
+        </div>
+        <button type="button" class="zone-pill" id="closeLocationBtn">Close</button>
+      </div>
+
+      <button type="button" class="location-current-btn" id="useLocationBtn">📍 Use my current location</button>
+
+      <form class="location-search-row" id="locationSearchForm">
+        <input type="search" id="locationSearchInput" class="field" placeholder="Enter street, hostel, or landmark in Ado-Ekiti" autocomplete="off">
+        <button type="submit" class="mini-btn emerald" id="locationSearchBtn">Search</button>
+      </form>
+      <div class="field-meta">
+        <span>Try “Fajuyi”, “Iworoko”, “Satellite Hostel”, or “Nova Road”.</span>
+        <span id="locationSearchStatus"></span>
+      </div>
+      <div class="location-results" id="locationResults"></div>
+
+      <div class="location-saved-head">
+        <strong>Popular areas</strong>
+        <span>Quick pick</span>
+      </div>
+      <div class="location-pills" id="popularLocationPills"></div>
+
+      <div class="location-saved-head">
+        <strong>Saved landmarks</strong>
+        <span>Tap to use</span>
+      </div>
+      <div class="location-pills" id="savedLandmarkPills"></div>
+    </div>
+  </div>
+
   <div class="sheet-bg" id="sheetBg">
     <div class="sheet">
       <div class="sheet-top">
@@ -312,77 +385,43 @@
       <label class="form-lbl">Email (Order Tracking) *</label>
       <input type="email" id="custEmail" class="field" placeholder="you@email.com">
 
-      <label class="form-lbl">Delivery Zone (Ado-Ekiti) *</label>
-<select id="custZone" class="field">
-        <option value="Ado Ekiti • Campus">Ado Ekiti • Campus</option>
-        <option value="Ado Ekiti • Okesa">Ado Ekiti • Okesa</option>
-        <option value="Ado Ekiti • Fajuyi">Ado Ekiti • Fajuyi</option>
-        <option value="Ado Ekiti • Ajilosun">Ado Ekiti • Ajilosun</option>
-        <option value="Ado Ekiti • Old Garage">Ado Ekiti • Old Garage</option>
-        <option value="Ado Ekiti • Odo-Ado">Ado Ekiti • Odo-Ado</option>
-        <option value="Ado Ekiti • Adebayo">Ado Ekiti • Adebayo</option>
-        <option value="Ado Ekiti • Basiri">Ado Ekiti • Basiri</option>
-        <option value="Ado Ekiti • GRA">Ado Ekiti • GRA</option>
-        <option value="Ado Ekiti • Housing Estate">Ado Ekiti • Housing Estate</option>
-        <option value="Ado Ekiti • Oke-Ila">Ado Ekiti • Oke-Ila</option>
-        <option value="Ado Ekiti • Dallimore">Ado Ekiti • Dallimore</option>
-        <option value="Ado Ekiti • Nova Road">Ado Ekiti • Nova Road</option>
-        <option value="Ado Ekiti • Ajebamidele">Ado Ekiti • Ajebamidele</option>
-        <option value="Ado Ekiti • Ureje">Ado Ekiti • Ureje</option>
-        <option value="Ado Ekiti • Poly Road">Ado Ekiti • Poly Road</option>
-        <option value="Ado Ekiti • Omisanjana">Ado Ekiti • Omisanjana</option>
-        <option value="Ado Ekiti • Ilokun">Ado Ekiti • Ilokun</option>
-        <option value="Iworoko">Iworoko</option>
-        <option value="Ado Ekiti • EKSU Axis">Ado Ekiti • EKSU Axis</option>
-        <option value="Ado Ekiti • Awedele">Ado Ekiti • Awedele</option>
-        <option value="Ado Ekiti • Ikere Road">Ado Ekiti • Ikere Road</option>
-        <option value="Ado Ekiti • ABUAD Axis">Ado Ekiti • ABUAD Axis</option>
-      </select>
+      <div class="deliver-card">
+        <div style="font-size:22px;">📍</div>
+        <div class="deliver-copy">
+          <div class="deliver-label">Delivering to</div>
+          <div class="deliver-main" id="checkoutLocationLabel">Choose delivery location</div>
+          <div class="deliver-sub" id="checkoutLocationSub">Tap Change to pick a landmark or use GPS.</div>
+        </div>
+        <button type="button" class="mini-btn" id="changeLocationBtn">Change</button>
+      </div>
 
       <label class="form-lbl">Delivery Speed *</label>
-      <select id="courierTier" class="field">
-        <option value="standard">Standard Bike Dispatch</option>
-        <option value="express">Express Rider (+₦400)</option>
-        <option value="bulk">Bulk / Heavy Parcel (+₦700)</option>
-      </select>
-
-      <label class="form-lbl">Exact Street, Hostel, or Landmark *</label>
-      <input type="text" id="addrField" class="field" placeholder="e.g. Block B, Room 14, Satellite Hostel">
-      <div style="display:flex;gap:7px;margin-top:6px;">
-        <select id="landmarkSelect" class="field" style="flex:1;padding:9px 11px;">
-          <option value="">Saved landmarks</option>
-        </select>
-        <button type="button" class="mini-btn" id="saveLandmarkBtn">Save</button>
+      <input type="hidden" id="courierTier" value="standard">
+      <div class="tier-pills" id="tierPills">
+        <button type="button" class="tier-pill active" data-tier="standard" aria-pressed="true">Standard<small>Bike dispatch</small></button>
+        <button type="button" class="tier-pill" data-tier="express" aria-pressed="false">Express<small>+₦400</small></button>
+        <button type="button" class="tier-pill" data-tier="bulk" aria-pressed="false">Bulk<small>+₦700</small></button>
       </div>
 
-      <label class="form-lbl">Delivery Location *</label>
-      <div style="display:flex;gap:7px;flex-wrap:wrap;">
-        <button type="button" class="mini-btn emerald" id="useLocationBtn">📍 Use My Current Location</button>
-        <button type="button" class="mini-btn" id="clearLocationBtn">Clear location</button>
+      <label class="form-lbl">Street, Hostel, or Landmark *</label>
+      <div class="address-row">
+        <input type="text" id="addrField" class="field" placeholder="e.g. Block B, Room 14, Satellite Hostel">
+        <button type="button" class="address-save" id="saveLandmarkBtn" title="Save this location" aria-label="Save this location">☆</button>
       </div>
-      <div class="field-meta"><span id="locationStatus">Set your location so Zelo can verify the delivery distance.</span></div>
-      <details style="margin-top:6px;">
-        <summary style="font-size:12px;font-weight:700;color:var(--muted);cursor:pointer;">Enter coordinates manually</summary>
-        <div class="row-2" style="margin-top:8px;">
-          <div>
-            <label class="form-lbl" for="deliveryLat">Latitude</label>
-            <input type="number" id="deliveryLat" class="field" inputmode="decimal" step="any" min="-90" max="90" placeholder="e.g. 7.6211">
-          </div>
-          <div>
-            <label class="form-lbl" for="deliveryLng">Longitude</label>
-            <input type="number" id="deliveryLng" class="field" inputmode="decimal" step="any" min="-180" max="180" placeholder="e.g. 5.2214">
-          </div>
-        </div>
-      </details>
 
-      <label class="form-lbl">Rider Note (Optional)</label>
-      <input type="text" id="noteField" class="field" placeholder="e.g. Call when at the main gate">
-
-      <label class="form-lbl" for="sellerNoteField">Note to Seller (Optional)</label>
-      <textarea id="sellerNoteField" class="field" rows="2" maxlength="200" placeholder="Add preparation, packaging, or handling instructions"></textarea>
-      <div class="field-meta">
-        <span>Shared with the seller</span>
-        <span id="sellerNoteCount">0/200</span>
+      <div class="checkout-extra">
+        <details>
+          <summary>+ Add rider note</summary>
+          <input type="text" id="noteField" class="field" placeholder="e.g. Call when at the main gate">
+        </details>
+        <details>
+          <summary>+ Add note to vendor</summary>
+          <textarea id="sellerNoteField" class="field" rows="2" maxlength="200" placeholder="Add preparation, packaging, or handling instructions"></textarea>
+          <div class="field-meta">
+            <span>Shared with the seller</span>
+            <span id="sellerNoteCount">0/200</span>
+          </div>
+        </details>
       </div>
 
       <div class="loyalty-box" id="loyaltyBox">
